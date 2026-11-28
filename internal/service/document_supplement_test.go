@@ -60,3 +60,13 @@ func TestSupplementFoundNothingOnlyForContentOutcomes(t *testing.T) {
 	require.False(t, supplementFoundNothing([]domain.InstrumentResolution{resolution(domain.InstrumentResolutionStatusNotFound, "database is locked")}))
 	require.False(t, supplementFoundNothing([]domain.InstrumentResolution{resolution(domain.InstrumentResolutionStatusResolved, "matched active security master")}))
 }
+
+func TestLiveAnalysisRunNeedsARecentStart(t *testing.T) {
+	now := time.Now()
+	running := db_model.InstrumentResolutionRun{Status: "RUNNING", StartedAt: now.Add(-10 * time.Minute)}
+	require.True(t, liveAnalysisRun(running, 1000*time.Second, now))
+	require.True(t, liveAnalysisRun(running, 0, now), "an unbounded budget never ages out")
+	running.StartedAt = now.Add(-2 * time.Hour)
+	require.False(t, liveAnalysisRun(running, 1000*time.Second, now))
+	require.False(t, liveAnalysisRun(db_model.InstrumentResolutionRun{Status: "SUCCEEDED", StartedAt: now}, time.Hour, now))
+}

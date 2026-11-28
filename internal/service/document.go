@@ -150,14 +150,9 @@ func (s *DocumentService) analyzeDocument(ctx context.Context, documentID int64)
 
 func (s *DocumentService) analyzeDocumentUnlocked(ctx context.Context, documentID int64) ([]domain.CandidatePlan, error) {
 	cfg := s.currentConfig()
-	// Include OCR/queue waiting in the same document budget passed to the Agent.
-	budgetMS := cfg.LLM.TimeoutMS
-	if cfg.Agent.Enabled {
-		budgetMS = cfg.Agent.TimeoutMS
-	}
-	if budgetMS > 0 {
+	if budget := analysisBudget(cfg); budget > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(budgetMS)*time.Millisecond)
+		ctx, cancel = context.WithTimeout(ctx, budget)
 		defer cancel()
 	}
 	tradeDate := s.tradeDate(cfg)
@@ -403,6 +398,19 @@ func (s *DocumentService) ListActiveUntrackableTargetsByDocumentID(ctx context.C
 
 func (s *DocumentService) currentConfig() *config.Config {
 	return s.runtime.Config()
+}
+
+// analysisBudget is the time one document analysis may take, including OCR and
+// queueing for the model, as passed to the Agent; zero means unbounded.
+func analysisBudget(cfg *config.Config) time.Duration {
+	if cfg == nil {
+		return 0
+	}
+	budgetMS := cfg.LLM.TimeoutMS
+	if cfg.Agent.Enabled {
+		budgetMS = cfg.Agent.TimeoutMS
+	}
+	return time.Duration(max(budgetMS, 0)) * time.Millisecond
 }
 
 func (s *DocumentService) tradeDate(cfg *config.Config) time.Time {
