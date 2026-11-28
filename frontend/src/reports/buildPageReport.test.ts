@@ -63,6 +63,17 @@ describe('portable page report builders',()=>{
     expect(rows?.[0][4]).toBe('10.0%')
     expect(rows?.[0][7]).toContain(source.recommendations!.items[0].thesis)
   })
+  it('labels a blogger-name search and keeps the overall rank',()=>{
+    const source=snapshot('dashboard')
+    source.filters={window_days:'30',blogger_name:'研究员'}
+    source.dashboard!.items[0].rank=57
+    const report=buildPageReport(source)
+    expect(report.filters.find(f=>f.label==='博主名称（全量匹配）')?.value).toBe('研究员')
+    expect(report.subtitle).toContain('名字包含“研究员”的 1 位达标博主')
+    expect(report.metrics.find(m=>m.label==='匹配博主')?.value).toBe('1')
+    expect(report.sections[1].title).toBe('匹配博主表现榜')
+    expect(report.sections[1].rows?.[0][0]).toBe('57. 研究员甲')
+  })
   it('rejects partial lists rather than printing incomplete reports',()=>{
     const source=snapshot('blogger');source.recommendations!.total=2
     expect(()=>buildPageReport(source)).toThrow('不完整')

@@ -179,7 +179,7 @@ func preferIndustrySector(candidates []domain.InstrumentResolutionCandidate) (do
 }
 
 func uniqueResolutionCandidates(lookup domain.SecurityLookupResult) []domain.InstrumentResolutionCandidate {
-	candidates := make([]domain.InstrumentResolutionCandidate, 0, len(lookup.DirectMatches)+len(lookup.AliasMatches))
+	candidates := make([]domain.InstrumentResolutionCandidate, 0, len(lookup.DirectMatches)+len(lookup.AliasMatches)+len(lookup.CodeMatches))
 	seen := make(map[string]struct{})
 	add := func(security domain.SecurityMaster, source string) {
 		key := security.TSCode
@@ -214,6 +214,9 @@ func uniqueResolutionCandidates(lookup domain.SecurityLookupResult) []domain.Ins
 	}
 	for _, item := range lookup.AliasMatches {
 		add(item.Security, "alias")
+	}
+	for _, item := range lookup.CodeMatches {
+		add(item, "embedded_code")
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {

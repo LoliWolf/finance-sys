@@ -48,8 +48,11 @@ type SecurityLookupResult struct {
 	Normalized    string               `json:"normalized"`
 	DirectMatches []SecurityMaster     `json:"direct_matches"`
 	AliasMatches  []SecurityAliasMatch `json:"alias_matches"`
+	// CodeMatches come from a security code written inside the raw target,
+	// such as "科创半导体ETF华夏(588170)", and are used only when nothing else matched.
+	CodeMatches []SecurityMaster `json:"code_matches,omitempty"`
 }
 
 func (r SecurityLookupResult) Empty() bool {
-	return len(r.DirectMatches) == 0 && len(r.AliasMatches) == 0
+	return len(r.DirectMatches) == 0 && len(r.AliasMatches) == 0 && len(r.CodeMatches) == 0
 }
