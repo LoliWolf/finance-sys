@@ -23,7 +23,7 @@ type fakeDocumentSupplementer struct {
 func (f *fakeDocumentSupplementer) SupplementParsedDocument(_ context.Context, id int64, date *time.Time) (*service.DocumentSupplementResult, error) {
 	f.calls++
 	f.date = date
-	return &service.DocumentSupplementResult{DocumentID: id, Status: "PLANNED", TradeDate: "2026-11-26", Added: []string{"BK0478.DC"}, Kept: []string{"300476.SZ"}}, f.err
+	return &service.DocumentSupplementResult{DocumentID: id, Status: "PLANNED", TradeDate: "2026-11-26", Added: []string{"BK0478.DC"}, Kept: []string{"300476.SZ"}, Ignored: []string{"600000.SH"}}, f.err
 }
 
 func supplementHTTPServer(fake *fakeDocumentSupplementer) http.Handler {
@@ -65,6 +65,7 @@ func TestSupplementAnalysisHTTPReturnsAddedAndKept(t *testing.T) {
 	require.Equal(t, "2026-11-26", fake.date.Format(time.DateOnly))
 	require.Contains(t, recorder.Body.String(), `"added":["BK0478.DC"]`)
 	require.Contains(t, recorder.Body.String(), `"kept":["300476.SZ"]`)
+	require.Contains(t, recorder.Body.String(), `"ignored":["600000.SH"]`)
 
 	recorder = httptest.NewRecorder()
 	supplementHTTPServer(fake).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/documents/7/supplement-analysis", http.NoBody))

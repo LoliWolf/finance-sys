@@ -52,6 +52,17 @@ func (*UntrackableTargetDML) DeactivateByDocumentID(ctx context.Context, db *gor
 	}).Error
 }
 
+func (*UntrackableTargetDML) DeactivateByIDs(ctx context.Context, db *gorm.DB, documentID int64, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return ApplyUpdate(ctx, db.Model(&db_model.UntrackableTarget{}), UpdateParam{
+		Where:          []Condition{Eq("document_id", documentID), {Query: "id IN ?", Args: []any{ids}}, Eq("is_active", true)},
+		Values:         map[string]any{"is_active": false},
+		TouchUpdatedAt: true,
+	}).Error
+}
+
 func (*UntrackableTargetDML) QueryActiveByDocumentID(ctx context.Context, db *gorm.DB, documentID int64) ([]db_model.UntrackableTarget, error) {
 	var models []db_model.UntrackableTarget
 	err := ApplyQuery(ctx, db, QueryParam{

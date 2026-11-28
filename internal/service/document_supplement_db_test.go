@@ -46,7 +46,9 @@ func supplementIntent(symbol string) domain.PlanIntent {
 }
 
 // supplementTestService has document 1 recommending 胜宏科技 (plan 20, event 30)
-// on 2026-11-26 with a saved parse run.
+// on 2026-11-26 with a saved parse run. Its run 9 left three untrackable
+// targets: "宁德" now resolves to 宁德时代 (a gap), "胜宏" to the recommended
+// 胜宏科技, and the third still resolves to nothing.
 func supplementTestService(t *testing.T, status string) (*DocumentService, *fakePlanAnalyzer) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -76,11 +78,19 @@ func supplementTestService(t *testing.T, status string) (*DocumentService, *fake
 	require.NoError(t, db.Create(&db_model.ParseRun{ID: 5, DocumentID: 1, Status: "PARSED", CleanedText: "看好胜宏科技", ChunksJSON: []byte(`[{"index":0,"text":"看好胜宏科技"}]`), RawMetadataJSON: []byte(`{}`)}).Error)
 	require.NoError(t, db.Create(&db_model.InstrumentResolutionRun{ID: 9, DocumentID: 1, Status: "SUCCEEDED", StartedAt: time.Now(), TargetsJSON: []byte(`[]`), ToolTracesJSON: []byte(`[]`), ShadowCompareJSON: []byte(`{}`), RawMetadataJSON: []byte(`{"trade_date":"2026-11-26"}`)}).Error)
 	for _, master := range []db_model.SecurityMaster{
-		{TSCode: "300476.SZ", Symbol: "300476", Name: "胜宏科技", Market: "SZ", AssetType: "STOCK"},
-		{TSCode: "300750.SZ", Symbol: "300750", Name: "宁德时代", Market: "SZ", AssetType: "STOCK"},
+		{ID: 1, TSCode: "300476.SZ", Symbol: "300476", Name: "胜宏科技", Market: "SZ", AssetType: "STOCK"},
+		{ID: 2, TSCode: "300750.SZ", Symbol: "300750", Name: "宁德时代", Market: "SZ", AssetType: "STOCK"},
+		{ID: 3, TSCode: "000725.SZ", Symbol: "000725", Name: "京东方Ａ", Market: "SZ", AssetType: "STOCK"},
 	} {
 		master.ListStatus, master.IsActive, master.Source, master.RawJSON = "L", true, "TEST", []byte("{}")
 		require.NoError(t, db.Create(&master).Error)
+	}
+	for _, alias := range []db_model.SecurityAlias{{SecurityMasterID: 1, AliasName: "胜宏"}, {SecurityMasterID: 2, AliasName: "宁德"}} {
+		alias.NormalizedAlias, alias.AliasType, alias.Source, alias.Confidence, alias.IsActive = alias.AliasName, "SHORT_NAME", "TEST", 0.8, true
+		require.NoError(t, db.Create(&alias).Error)
+	}
+	for id, raw := range map[int64]string{40: "宁德", 41: "胜宏", 42: "某个查不到的标的"} {
+		require.NoError(t, db.Create(&db_model.UntrackableTarget{ID: id, ResolutionRunID: 9, DocumentID: 1, RawTarget: raw, TargetKind: "UNKNOWN", ReasonCode: "SECURITY_NOT_FOUND", EvidenceJSON: []byte(`[]`), CandidatesJSON: []byte(`[]`), IsActive: true}).Error)
 	}
 	if status == "PLANNED" {
 		planID := int64(20)
@@ -122,27 +132,51 @@ func latestSupplementRun(t *testing.T, s *DocumentService) db_model.InstrumentRe
 	return run
 }
 
-func TestSupplementKeepsRecordedRecommendationsWhenTheRerunFindsThemAgain(t *testing.T) {
+// activeUntrackableIDs lists the document's open untrackable targets.
+func activeUntrackableIDs(t *testing.T, s *DocumentService) []int64 {
+	t.Helper()
+	var ids []int64
+	require.NoError(t, s.db.Model(&db_model.UntrackableTarget{}).Where("is_active = ?", true).Order("id").Pluck("id", &ids).Error)
+	return ids
+}
+
+func TestSupplementOnlyFillsGapsAndKeepsRecordedRecommendations(t *testing.T) {
 	s, analyzer := supplementTestService(t, "PLANNED")
 	rerun := supplementIntent("胜宏科技")
 	rerun.Direction, rerun.Thesis = domain.TradeDirectionShort, "新的说法"
-	analyzer.intents = []domain.PlanIntent{rerun, supplementIntent("某个查不到的标的")}
+	// The rerun misses the 宁德 gap and finds 京东方, which was never a gap.
+	analyzer.intents = []domain.PlanIntent{rerun, supplementIntent("京东方Ａ"), supplementIntent("某个查不到的标的")}
 
 	result, err := s.SupplementParsedDocument(context.Background(), 1, nil)
 
 	require.NoError(t, err)
 	require.Empty(t, result.Added)
 	require.Equal(t, []string{"300476.SZ"}, result.Kept)
+	require.Equal(t, []string{"000725.SZ"}, result.Ignored)
+	require.Equal(t, "rerun did not find the untrackable targets again", result.Note)
 	require.Equal(t, "PLANNED", result.Status)
 	require.Equal(t, "2026-11-26", result.TradeDate)
 	requireRecordedRecommendationUntouched(t, s)
 	run := latestSupplementRun(t, s)
 	require.Equal(t, "SUCCEEDED", run.Status)
 	require.Equal(t, run.ID, result.ResolutionRunID)
-	var untrackable []db_model.UntrackableTarget
-	require.NoError(t, s.db.Where("is_active = ?", true).Find(&untrackable).Error)
-	require.Len(t, untrackable, 1)
-	require.Equal(t, "某个查不到的标的", untrackable[0].RawTarget)
+	// The open gap stays recorded for a later supplement; the target that now
+	// names a recommended security is closed; the rerun's view is not stored.
+	require.Equal(t, []int64{40, 42}, activeUntrackableIDs(t, s))
+}
+
+func TestSupplementSkipsADocumentWithoutGapsWithoutAnalyzing(t *testing.T) {
+	s, analyzer := supplementTestService(t, "PLANNED")
+	require.NoError(t, s.db.Model(&db_model.UntrackableTarget{}).Where("id = ?", 40).Update("is_active", false).Error)
+
+	result, err := s.SupplementParsedDocument(context.Background(), 1, nil)
+
+	require.NoError(t, err)
+	require.Zero(t, analyzer.calls)
+	require.Equal(t, "no untrackable target resolves to a new security", result.Note)
+	require.Zero(t, result.ResolutionRunID)
+	requireRecordedRecommendationUntouched(t, s)
+	require.Equal(t, []int64{42}, activeUntrackableIDs(t, s))
 }
 
 func TestSupplementLeavesTheDocumentAloneWhenTheRerunFindsNothing(t *testing.T) {
@@ -156,6 +190,7 @@ func TestSupplementLeavesTheDocumentAloneWhenTheRerunFindsNothing(t *testing.T) 
 	require.Empty(t, result.Added)
 	requireRecordedRecommendationUntouched(t, s)
 	require.Equal(t, "FAILED", latestSupplementRun(t, s).Status)
+	require.Equal(t, []int64{40, 41, 42}, activeUntrackableIDs(t, s))
 }
 
 func TestSupplementAnalyzerFailureKeepsTheFinishedStatus(t *testing.T) {
@@ -167,6 +202,7 @@ func TestSupplementAnalyzerFailureKeepsTheFinishedStatus(t *testing.T) {
 	require.ErrorContains(t, err, "model timeout")
 	requireRecordedRecommendationUntouched(t, s)
 	require.Equal(t, "FAILED", latestSupplementRun(t, s).Status)
+	require.Equal(t, []int64{40, 41, 42}, activeUntrackableIDs(t, s))
 	_, err = s.acquireDocumentAnalysis(1)
 	require.NoError(t, err, "the document lock is released")
 }

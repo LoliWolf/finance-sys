@@ -30,9 +30,10 @@ const orphanedAnalysisRunGrace = 5 * time.Minute
 // resolution run's metadata, such as a supplement.
 type analysisOperationContextKey struct{}
 
-// DocumentSupplementResult reports an additive rerun. Added lists securities
-// that gained a recommendation; Kept lists ones the rerun found again that the
-// document already recommended, which stay exactly as they were.
+// DocumentSupplementResult reports a supplement. Added lists securities that
+// gained a recommendation; Kept lists ones the rerun found again that the
+// document already recommended, which stay exactly as they were; Ignored lists
+// other securities the rerun found, which are not added.
 type DocumentSupplementResult struct {
 	DocumentID      int64    `json:"document_id"`
 	Status          string   `json:"status"`
@@ -40,6 +41,7 @@ type DocumentSupplementResult struct {
 	ResolutionRunID int64    `json:"resolution_run_id,omitempty"`
 	Added           []string `json:"added"`
 	Kept            []string `json:"kept"`
+	Ignored         []string `json:"ignored"`
 	Note            string   `json:"note,omitempty"`
 }
 
@@ -49,16 +51,24 @@ type documentSupplement struct {
 	date     time.Time
 	parseRun *domain.ParseRun
 	covered  map[string]struct{}
+	// gaps maps each security that an open untrackable target of the document
+	// now resolves to onto those targets' IDs.
+	gaps map[string][]int64
+	// settled are open untrackable targets that now resolve to a security the
+	// document already recommends.
+	settled []int64
 }
 
-// SupplementParsedDocument reruns analysis on a finished document's saved text
-// and only adds recommendations for securities the document does not cover yet,
-// e.g. after the security master learned new names. A normal reanalysis
+// SupplementParsedDocument fills a finished document's gaps after the security
+// master learned new names: when one of its recorded untrackable targets now
+// resolves to a security it does not recommend yet, the saved text is analyzed
+// again and that security's recommendation is added. A normal reanalysis
 // replaces every plan, which deletes the document's recommendation events with
-// their evaluation metrics and rewrites them from one more model run; here
-// existing plans and events are never deleted or changed, so model variance on
-// the rerun cannot alter history. Like any analysis, the run replaces the
-// document's untrackable-target observations.
+// their evaluation metrics and rewrites them from one more model run. Here
+// existing plans and events are never deleted or changed, and securities the
+// rerun finds outside the gaps are not added, so model variance can neither
+// alter nor pile onto history. A gap the rerun misses stays recorded for a
+// later supplement; a document without gaps is not analyzed at all.
 func (s *DocumentService) SupplementParsedDocument(ctx context.Context, id int64, requestedDate *time.Time) (*DocumentSupplementResult, error) {
 	release, err := s.acquireDocumentAnalysis(id)
 	if err != nil {
@@ -110,6 +120,10 @@ func (s *DocumentService) prepareDocumentSupplement(ctx context.Context, id int6
 	if err != nil {
 		return nil, err
 	}
+	gaps, settled, err := s.documentGaps(ctx, id, covered)
+	if err != nil {
+		return nil, err
+	}
 	cached, err := dal.ParseRuns.QueryLatestParsedByDocumentID(ctx, s.db, id)
 	if errors.Is(err, dal.ErrNotFound) {
 		return nil, ErrDocumentSupplementNoParsedText
@@ -124,7 +138,34 @@ func (s *DocumentService) prepareDocumentSupplement(ctx context.Context, id int6
 	if parseRun == nil {
 		return nil, ErrDocumentSupplementNoParsedText
 	}
-	return &documentSupplement{document: mapDocument(model), status: model.Status, date: date, parseRun: parseRun, covered: covered}, nil
+	return &documentSupplement{document: mapDocument(model), status: model.Status, date: date, parseRun: parseRun, covered: covered, gaps: gaps, settled: settled}, nil
+}
+
+// documentGaps resolves the document's open untrackable targets with the
+// current security master, exactly as an analysis would.
+func (s *DocumentService) documentGaps(ctx context.Context, id int64, covered map[string]struct{}) (map[string][]int64, []int64, error) {
+	targets, err := dal.UntrackableTargets.QueryActiveByDocumentID(ctx, s.db, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	gaps := make(map[string][]int64)
+	var settled []int64
+	for _, target := range targets {
+		item, resolution, err := s.assembler.assembleOne(ctx, domain.PlanIntent{Symbol: target.RawTarget})
+		if err != nil {
+			if supplementFoundNothing([]domain.InstrumentResolution{resolution}) {
+				continue
+			}
+			return nil, nil, err
+		}
+		code := normalizeCoveredSymbol(item.TSCode)
+		if _, ok := covered[code]; ok {
+			settled = append(settled, target.ID)
+			continue
+		}
+		gaps[code] = append(gaps[code], target.ID)
+	}
+	return gaps, settled, nil
 }
 
 func liveAnalysisRun(run db_model.InstrumentResolutionRun, budget time.Duration, now time.Time) bool {
@@ -161,17 +202,22 @@ func normalizeCoveredSymbol(value string) string {
 	return strings.ToUpper(strings.TrimSpace(value))
 }
 
-// splitSupplementIntents keeps the first intent for each security the document
-// does not cover. A covered security is kept as recorded, whatever direction or
-// thesis the rerun gives it.
-func splitSupplementIntents(trackable []domain.TrackablePlanIntent, covered map[string]struct{}) ([]domain.TrackablePlanIntent, []string) {
+// splitSupplementIntents keeps the first intent for each gap. A covered security
+// is kept as recorded, whatever direction or thesis the rerun gives it, and any
+// other security the rerun finds is ignored.
+func splitSupplementIntents(trackable []domain.TrackablePlanIntent, covered map[string]struct{}, gaps map[string][]int64) ([]domain.TrackablePlanIntent, []string, []string) {
 	added := make([]domain.TrackablePlanIntent, 0, len(trackable))
 	adding := make(map[string]struct{}, len(trackable))
 	kept := make([]string, 0, len(trackable))
+	ignored := make([]string, 0, len(trackable))
 	for _, intent := range trackable {
 		code := normalizeCoveredSymbol(intent.TSCode)
 		if _, ok := covered[code]; ok {
 			kept = append(kept, code)
+			continue
+		}
+		if _, ok := gaps[code]; !ok {
+			ignored = append(ignored, code)
 			continue
 		}
 		if _, ok := adding[code]; ok {
@@ -180,7 +226,7 @@ func splitSupplementIntents(trackable []domain.TrackablePlanIntent, covered map[
 		adding[code] = struct{}{}
 		added = append(added, intent)
 	}
-	return added, uniqueStrings(kept)
+	return added, uniqueStrings(kept), uniqueStrings(ignored)
 }
 
 // supplementFoundNothing reports a rerun whose targets were all unresolved,
@@ -212,7 +258,14 @@ func (s *DocumentService) runDocumentSupplement(ctx context.Context, job *docume
 	}
 	ctx = domain.ContextWithTradeDate(ctx, job.date)
 	ctx = context.WithValue(ctx, analysisOperationContextKey{}, analysisOperationSupplement)
-	result := &DocumentSupplementResult{DocumentID: job.document.ID, Status: job.status, TradeDate: job.date.Format(time.DateOnly), Added: []string{}, Kept: []string{}}
+	result := &DocumentSupplementResult{DocumentID: job.document.ID, Status: job.status, TradeDate: job.date.Format(time.DateOnly), Added: []string{}, Kept: []string{}, Ignored: []string{}}
+	if len(job.gaps) == 0 {
+		if err := dal.UntrackableTargets.DeactivateByIDs(ctx, s.db, job.document.ID, job.settled); err != nil {
+			return nil, err
+		}
+		result.Note = "no untrackable target resolves to a new security"
+		return result, nil
+	}
 
 	run, err := s.observer.Start(ctx, s.db, job.document, job.parseRun)
 	if err != nil {
@@ -275,12 +328,13 @@ func (s *DocumentService) runDocumentSupplement(ctx context.Context, job *docume
 		}
 		return nil, err
 	}
-	added, kept := splitSupplementIntents(trackable, job.covered)
-	result.Kept = kept
+	added, kept, ignored := splitSupplementIntents(trackable, job.covered, job.gaps)
+	result.Kept, result.Ignored = kept, ignored
 
 	err = s.runDocumentTransaction(ctx, job.document.ID, "supplement", func(tx *gorm.DB) error {
 		codes := make([]string, 0, len(added))
 		plans := make([]domain.CandidatePlan, 0, len(added))
+		closed := append([]int64(nil), job.settled...)
 		for _, intent := range added {
 			if intent.AssetType == domain.AssetTypeSector {
 				if _, err := s.upsertRecommendationEventForSector(ctx, tx, *job.document, job.parseRun.ID, intent, job.date); err != nil {
@@ -296,8 +350,12 @@ func (s *DocumentService) runDocumentSupplement(ctx context.Context, job *docume
 				plans = append(plans, *item)
 			}
 			codes = append(codes, normalizeCoveredSymbol(intent.TSCode))
+			closed = append(closed, job.gaps[normalizeCoveredSymbol(intent.TSCode)]...)
 		}
 		if err := s.observer.FinishSucceeded(ctx, tx, run, analysis, intents, resolutions, plans); err != nil {
+			return err
+		}
+		if err := dal.UntrackableTargets.DeactivateByIDs(ctx, tx, job.document.ID, closed); err != nil {
 			return err
 		}
 		if len(codes) > 0 && job.status == string(domain.DocumentStatusInvalid) {
@@ -316,9 +374,11 @@ func (s *DocumentService) runDocumentSupplement(ctx context.Context, job *docume
 	}
 	if len(result.Added) > 0 {
 		result.Status = string(domain.DocumentStatusPlanned)
+	} else {
+		result.Note = "rerun did not find the untrackable targets again"
 	}
 	if s.logger != nil {
-		s.logger.InfoContext(ctx, "document supplement completed", "document_id", job.document.ID, "trade_date", result.TradeDate, "added", result.Added, "kept", result.Kept)
+		s.logger.InfoContext(ctx, "document supplement completed", "document_id", job.document.ID, "trade_date", result.TradeDate, "added", result.Added, "kept", result.Kept, "ignored", result.Ignored)
 	}
 	return result, nil
 }
