@@ -72,6 +72,25 @@ func (*SecurityAliasDML) QueryBySecurityMasterID(ctx context.Context, db *gorm.D
 	})
 }
 
+func (*SecurityAliasDML) QueryActiveExcludingAliasTypes(ctx context.Context, db *gorm.DB, aliasTypes []string) ([]db_model.SecurityAlias, error) {
+	where := []Condition{Eq("is_active", true)}
+	if len(aliasTypes) > 0 {
+		where = append(where, Condition{Query: "alias_type NOT IN ?", Args: []any{aliasTypes}})
+	}
+	return SecurityAliases.QueryByParam(ctx, db, QueryParam{Where: where, Orders: []OrderParam{OrderBy("id", false)}})
+}
+
+func (*SecurityAliasDML) DeactivateByAliasTypes(ctx context.Context, db *gorm.DB, aliasTypes []string) error {
+	if len(aliasTypes) == 0 {
+		return nil
+	}
+	return ApplyUpdate(ctx, db.Model(&db_model.SecurityAlias{}), UpdateParam{
+		Where:          []Condition{{Query: "alias_type IN ?", Args: []any{aliasTypes}}, Eq("is_active", true)},
+		Values:         map[string]any{"is_active": false},
+		TouchUpdatedAt: true,
+	}).Error
+}
+
 func (*SecurityAliasDML) QueryByParam(ctx context.Context, db *gorm.DB, param QueryParam) ([]db_model.SecurityAlias, error) {
 	var models []db_model.SecurityAlias
 	if err := ApplyQuery(ctx, db, param).Find(&models).Error; err != nil {

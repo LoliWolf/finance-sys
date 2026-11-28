@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Activity, ArrowRight, CircleGauge, Clock3, FileText, RefreshCw, UsersRound } from 'lucide-vue-next'
+import { Activity, ArrowRight, CircleGauge, Clock3, FileText, RefreshCw, Search, UsersRound } from 'lucide-vue-next'
 import { api } from '../api/client'
 import type { BloggerRankingResponse } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
@@ -27,6 +27,13 @@ const sort = ref('win_rate')
 const reportQuery = computed(() => ({ window_days: windowDays.value, date_from: dateFrom.value, date_to: dateTo.value, market: market.value, asset_type: assetType.value, direction: direction.value, min_sample_count: minSampleCount.value, sort: sort.value }))
 const { applied: reportFilters, dirty: reportDirty, accept: acceptReportFilters } = useReportScope(reportQuery)
 let loadVersion = 0
+const bloggerSearch = ref('')
+const searchKeyword = computed(() => bloggerSearch.value.trim())
+const searchResult = ref<{ keyword: string; response: BloggerRankingResponse } | null>(null)
+const searchLoading = ref(false)
+const searchError = ref('')
+let searchVersion = 0
+let searchTimer: ReturnType<typeof setTimeout> | undefined
 
 async function load() {
   const version = ++loadVersion
@@ -38,6 +45,7 @@ async function load() {
     if (version !== loadVersion) return
     data.value = response
     acceptReportFilters(query)
+    if (searchKeyword.value) void runSearch()
   } catch (cause) {
     if (version !== loadVersion) return
     error.value = cause instanceof Error ? cause.message : '排行榜加载失败'
@@ -45,6 +53,48 @@ async function load() {
     if (version === loadVersion) loading.value = false
   }
 }
+
+// Searches the full ranking under the applied filters; ranks stay the overall positions.
+async function runSearch() {
+  clearTimeout(searchTimer)
+  const keyword = searchKeyword.value
+  const version = ++searchVersion
+  searchError.value = ''
+  if (!keyword || !reportFilters.value) {
+    searchResult.value = null
+    searchLoading.value = false
+    return
+  }
+  searchLoading.value = true
+  try {
+    const response = await api.bloggerRankings({ ...reportFilters.value, blogger_name: keyword, limit: 200 })
+    if (version !== searchVersion) return
+    searchResult.value = { keyword, response }
+  } catch (cause) {
+    if (version !== searchVersion) return
+    searchResult.value = null
+    searchError.value = cause instanceof Error ? cause.message : '博主搜索失败'
+  } finally {
+    if (version === searchVersion) searchLoading.value = false
+  }
+}
+
+watch(searchKeyword, (keyword) => {
+  clearTimeout(searchTimer)
+  if (!keyword) {
+    void runSearch()
+    return
+  }
+  searchLoading.value = true
+  searchTimer = setTimeout(() => void runSearch(), 250)
+})
+onBeforeUnmount(() => clearTimeout(searchTimer))
+
+const rankingItems = computed(() => {
+  if (!searchKeyword.value) return data.value?.items || []
+  return searchResult.value?.keyword === searchKeyword.value ? searchResult.value.response.items : []
+})
+const exportQuery = computed(() => ({ ...(reportFilters.value || {}), blogger_name: searchKeyword.value }))
 
 const topItems = computed(() => data.value?.items.slice(0, 10) || [])
 const axisStyle = { axisLine: { lineStyle: { color: '#d9d0c3' } }, axisLabel: { color: '#756d63', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(68,55,43,.08)' } } }
@@ -104,7 +154,7 @@ onMounted(load)
       description="以真实推荐事件为起点，用 T+1 开盘入场和固定交易日窗口回看表现。推荐胜率按单条推荐计，文章胜率按博主的每篇文章计；未到期、缺行情与未识别标的不进入胜率分母。"
     >
       <template #actions>
-        <PageExportButton kind="dashboard" :query="reportFilters || {}" :dirty="reportDirty" :disabled="loading || !data || !!error" label="导出筛选榜单" />
+        <PageExportButton kind="dashboard" :query="exportQuery" :dirty="reportDirty" :disabled="loading || !data || !!error" label="导出筛选榜单" />
         <button class="button" type="button" :disabled="loading" @click="load">
           <RefreshCw :size="16" :class="{ spin: loading }" />刷新数据
         </button>
@@ -145,13 +195,21 @@ onMounted(load)
         <ChartPanel class="span-6" title="平均方向收益" description="正负收益分色，避免只看胜率忽略盈亏幅度。" :option="returnOption" />
         <ChartPanel class="span-12" title="样本可靠性地图" description="横轴为可评估样本，纵轴为平均收益，点面积映射胜率。" :option="scatterOption" :height="350" />
 
-        <article class="panel span-12">
-          <header class="panel-header"><div><h2>博主表现榜</h2><p>文章胜率：一篇文章里盈利票多于亏损票记为胜；收益为 0 不计盈亏，盈亏持平不算胜但计入分母。</p></div><span class="muted">{{ windowDays }} 个交易日</span></header>
+        <article class="panel span-12 ranking-panel">
+          <header class="panel-header">
+            <div><h2>博主表现榜</h2><p>文章胜率：一篇文章里盈利票多于亏损票记为胜；收益为 0 不计盈亏，盈亏持平不算胜但计入分母。</p></div>
+            <div class="ranking-search">
+              <div class="field"><div class="search-input"><Search :size="15" /><input v-model="bloggerSearch" type="search" placeholder="搜索博主名字" aria-label="搜索博主名字" data-testid="blogger-search" /></div></div>
+              <span class="muted">{{ windowDays }} 个交易日</span>
+            </div>
+          </header>
+          <p v-if="searchKeyword" class="muted ranking-search-hint">在当前筛选的完整榜单中匹配，名次仍是总排名；导出只包含匹配的博主。</p>
+          <p v-if="searchError" class="error-banner ranking-search-error">{{ searchError }}</p>
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th>排名</th><th>博主</th><th>综合分</th><th>样本</th><th>推荐胜率</th><th>文章</th><th>文章胜率</th><th>平均收益</th><th>中位收益</th><th>最佳 / 最差</th><th>平均回撤</th><th>待评估</th></tr></thead>
               <tbody>
-                <tr v-for="item in data.items" :key="item.blogger_id" class="clickable" @click="router.push(`/bloggers/${item.blogger_id}`)">
+                <tr v-for="item in rankingItems" :key="item.blogger_id" class="clickable" @click="router.push(`/bloggers/${item.blogger_id}`)">
                   <td><span class="rank-number" :class="{ top: item.rank <= 3 }">{{ item.rank }}</span></td>
                   <td><div class="identity-cell"><span class="avatar">{{ item.blogger_name.slice(0, 1) }}</span><span><strong>{{ item.blogger_name }}</strong><small>{{ item.institution || '独立研究者' }}</small></span></div></td>
                   <td><strong>{{ formatNumber(item.performance_score, 1) }}</strong></td>
@@ -164,6 +222,9 @@ onMounted(load)
                   <td><span class="return-value positive">{{ formatPercent(item.best_return_ratio) }}</span> <span class="muted">/</span> <span class="return-value negative">{{ formatPercent(item.worst_return_ratio) }}</span></td>
                   <td><span class="return-value negative">{{ formatPercent(item.avg_max_drawdown_ratio) }}</span></td>
                   <td>{{ item.pending_count + item.incomplete_count }}</td>
+                </tr>
+                <tr v-if="searchKeyword && !rankingItems.length && !searchError" data-testid="blogger-search-state">
+                  <td colspan="12" class="muted">{{ searchLoading ? '正在搜索…' : `当前榜单没有名字包含「${searchKeyword}」的博主；可评估样本少于“最少样本”的博主不上榜。` }}</td>
                 </tr>
               </tbody>
             </table>

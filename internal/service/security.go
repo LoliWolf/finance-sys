@@ -46,6 +46,32 @@ func (s *SecurityService) Lookup(ctx context.Context, query string) (domain.Secu
 	}
 
 	seenDirect := make(map[int64]struct{})
+	seenAlias := make(map[int64]struct{})
+	spellings := []string{query}
+	// A full-width spelling (ＴＣＬ科技) must still find the half-width listed name.
+	if folded := foldSecurityName(query); folded != "" && folded != query {
+		spellings = append(spellings, folded)
+	}
+	for _, spelling := range spellings {
+		if err := s.lookupSpelling(ctx, spelling, &result, seenDirect, seenAlias); err != nil {
+			return result, err
+		}
+	}
+	if result.Empty() {
+		matches, err := s.lookupEmbeddedCode(ctx, foldSecurityName(query))
+		if err != nil {
+			return result, err
+		}
+		result.CodeMatches = matches
+	}
+
+	if s.logger != nil {
+		s.logger.InfoContext(ctx, "security lookup completed", "query", query, "direct_count", len(result.DirectMatches), "alias_count", len(result.AliasMatches), "code_count", len(result.CodeMatches))
+	}
+	return result, nil
+}
+
+func (s *SecurityService) lookupSpelling(ctx context.Context, query string, result *domain.SecurityLookupResult, seenDirect map[int64]struct{}, seenAlias map[int64]struct{}) error {
 	addDirect := func(rows []db_model.SecurityMaster) {
 		for i := range rows {
 			if !isActiveSecurity(rows[i]) {
@@ -63,7 +89,7 @@ func (s *SecurityService) Lookup(ctx context.Context, query string) (domain.Secu
 	if securityTSCodeRe.MatchString(upperQuery) {
 		row, err := dal.SecurityMasters.QueryByTSCode(ctx, s.db, upperQuery)
 		if err != nil && !errors.Is(err, dal.ErrNotFound) {
-			return result, err
+			return err
 		}
 		if row != nil {
 			addDirect([]db_model.SecurityMaster{*row})
@@ -72,43 +98,76 @@ func (s *SecurityService) Lookup(ctx context.Context, query string) (domain.Secu
 	if securitySymbolRe.MatchString(upperQuery) {
 		rows, err := dal.SecurityMasters.QueryBySymbol(ctx, s.db, upperQuery)
 		if err != nil {
-			return result, err
+			return err
 		}
 		addDirect(rows)
 	}
 	nameRows, err := dal.SecurityMasters.QueryActiveByName(ctx, s.db, query)
 	if err != nil {
-		return result, err
+		return err
 	}
 	addDirect(nameRows)
 
-	if result.Normalized != "" {
-		aliases, err := dal.SecurityAliases.QueryActiveByNormalizedAlias(ctx, s.db, result.Normalized)
-		if err != nil {
-			return result, err
+	normalized := NormalizeSecurityAlias(query)
+	if normalized == "" {
+		return nil
+	}
+	aliases, err := dal.SecurityAliases.QueryActiveByNormalizedAlias(ctx, s.db, normalized)
+	if err != nil {
+		return err
+	}
+	for i := range aliases {
+		if _, exists := seenAlias[aliases[i].ID]; exists {
+			continue
 		}
-		for i := range aliases {
-			security, err := dal.SecurityMasters.QueryByID(ctx, s.db, aliases[i].SecurityMasterID)
-			if err != nil {
-				if errors.Is(err, dal.ErrNotFound) {
-					continue
-				}
-				return result, err
-			}
-			if !isActiveSecurity(*security) {
+		seenAlias[aliases[i].ID] = struct{}{}
+		security, err := dal.SecurityMasters.QueryByID(ctx, s.db, aliases[i].SecurityMasterID)
+		if err != nil {
+			if errors.Is(err, dal.ErrNotFound) {
 				continue
 			}
-			result.AliasMatches = append(result.AliasMatches, domain.SecurityAliasMatch{
-				Alias:    mapSecurityAlias(&aliases[i]),
-				Security: mapSecurityMaster(security),
-			})
+			return err
+		}
+		if !isActiveSecurity(*security) {
+			continue
+		}
+		result.AliasMatches = append(result.AliasMatches, domain.SecurityAliasMatch{
+			Alias:    mapSecurityAlias(&aliases[i]),
+			Security: mapSecurityMaster(security),
+		})
+	}
+	return nil
+}
+
+// lookupEmbeddedCode resolves a code written inside the target, e.g.
+// "科创半导体ETF华夏(588170)", only when the written name agrees with it.
+func (s *SecurityService) lookupEmbeddedCode(ctx context.Context, folded string) ([]domain.SecurityMaster, error) {
+	code, residual, ok := findEmbeddedSecurityCode(folded)
+	if !ok {
+		return nil, nil
+	}
+	var rows []db_model.SecurityMaster
+	if code.tsCode != "" {
+		row, err := dal.SecurityMasters.QueryByTSCode(ctx, s.db, code.tsCode)
+		if err != nil && !errors.Is(err, dal.ErrNotFound) {
+			return nil, err
+		}
+		if row != nil {
+			rows = append(rows, *row)
+		}
+	} else {
+		var err error
+		if rows, err = dal.SecurityMasters.QueryBySymbol(ctx, s.db, code.symbol); err != nil {
+			return nil, err
 		}
 	}
-
-	if s.logger != nil {
-		s.logger.InfoContext(ctx, "security lookup completed", "query", query, "direct_count", len(result.DirectMatches), "alias_count", len(result.AliasMatches))
+	matches := make([]domain.SecurityMaster, 0, len(rows))
+	for i := range rows {
+		if isActiveSecurity(rows[i]) && embeddedCodeNameMatches(residual, rows[i]) {
+			matches = append(matches, mapSecurityMaster(&rows[i]))
+		}
 	}
-	return result, nil
+	return matches, nil
 }
 
 func (s *SecurityService) ResolveTradableCandidates(ctx context.Context, query string, maxCandidates int) ([]domain.InstrumentResolutionCandidate, error) {

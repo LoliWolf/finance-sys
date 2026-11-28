@@ -112,6 +112,20 @@ func (s *Service) bloggerRankings(ctx context.Context, filter Filter, exportLimi
 		items = append(items, bloggerRankingItem(bloggerID, entry.name, entry.institution, entry.values))
 	}
 	sortBloggerRankings(items, filter.Sort)
+	for index := range items {
+		items[index].Rank = index + 1
+	}
+	// The name search only narrows the rows; ranks stay those of the full ranking
+	// under the same filters, and the overview still covers every blogger.
+	if keyword := normalizeSearchText(filter.BloggerName); keyword != "" {
+		matched := items[:0]
+		for _, item := range items {
+			if strings.Contains(normalizeSearchText(item.BloggerName), keyword) {
+				matched = append(matched, item)
+			}
+		}
+		items = matched
+	}
 	if exportLimit > 0 {
 		if err := checkPageExportLimit(len(items), exportLimit); err != nil {
 			return nil, err
@@ -119,9 +133,6 @@ func (s *Service) bloggerRankings(ctx context.Context, filter Filter, exportLimi
 		filter.Limit, filter.Offset = exportLimit, 0
 	}
 	items = applyRankingLimit(items, filter.Offset, filter.Limit)
-	for index := range items {
-		items[index].Rank = filter.Offset + index + 1
-	}
 	return &BloggerRankingResponse{
 		WindowDays: filter.WindowDays,
 		DateFrom:   formatOptionalDate(filter.DateFrom),
@@ -940,6 +951,10 @@ func applyRankingLimit(items []BloggerRankingItem, offset int, limit int) []Blog
 		end = len(items)
 	}
 	return items[offset:end]
+}
+
+func normalizeSearchText(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(value), " "))
 }
 
 func applySecurityRankingLimit(items []SecurityRankingItem, offset int, limit int) []SecurityRankingItem {

@@ -132,7 +132,14 @@ func (s *MarketDataService) RefreshSecurityMaster(ctx context.Context, request S
 		if err != nil {
 			return err
 		}
-		aliases := securityAliasModels(stored, allAliases)
+		maintained, err := dal.SecurityAliases.QueryActiveExcludingAliasTypes(ctx, tx, generatedSecurityAliasTypes)
+		if err != nil {
+			return err
+		}
+		aliases := refreshedAliasModels(stored, allModels, allAliases, maintained)
+		if err := dal.SecurityAliases.DeactivateByAliasTypes(ctx, tx, generatedSecurityAliasTypes); err != nil {
+			return err
+		}
 		if err := dal.SecurityAliases.UpsertBatch(ctx, tx, aliases, 500); err != nil {
 			return err
 		}
@@ -308,7 +315,80 @@ func masterAliases(model db_model.SecurityMaster) []securityMasterAliasCandidate
 			values = append(values, securityMasterAliasCandidate{TSCode: model.TSCode, Alias: variant, AliasType: "SECTOR_VARIANT", Confidence: 0.95})
 		}
 	}
-	return values
+	return append(values, nameVariantAliases(model)...)
+}
+
+// refreshedAliasModels adds short names checked against every name and alias of
+// the new snapshot, including aliases maintained outside the refresh such as
+// historical names.
+func refreshedAliasModels(stored []db_model.SecurityMaster, snapshot []db_model.SecurityMaster, candidates []securityMasterAliasCandidate, maintained []db_model.SecurityAlias) []db_model.SecurityAlias {
+	active := make(map[string]bool, len(snapshot))
+	for _, model := range snapshot {
+		active[model.TSCode] = model.IsActive
+	}
+	codeByID := make(map[int64]string, len(stored))
+	for _, model := range stored {
+		codeByID[model.ID] = model.TSCode
+	}
+	// Investors abbreviate listed names, so legal full names (and their folded
+	// variants) only count for exact collisions: 华灿光电's legal name
+	// "京东方华灿光电股份有限公司" must not take "京东方" from 京东方Ａ.
+	terms := make([]securityTerm, 0, len(candidates)+len(maintained))
+	shortNameConflicts := make([]securityTerm, 0, len(candidates)+len(maintained))
+	addTerm := func(alias string, aliasType string, tsCode string) {
+		term := securityTerm{value: NormalizeSecurityAlias(foldSecurityName(alias)), tsCode: tsCode}
+		terms = append(terms, term)
+		if aliasType != "FULL_NAME" && aliasType != securityAliasTypeNameVariant {
+			shortNameConflicts = append(shortNameConflicts, term)
+		}
+	}
+	for _, candidate := range candidates {
+		if active[candidate.TSCode] {
+			addTerm(candidate.Alias, candidate.AliasType, candidate.TSCode)
+		}
+	}
+	for _, alias := range maintained {
+		if code := codeByID[alias.SecurityMasterID]; code != "" && active[code] {
+			addTerm(alias.AliasName, alias.AliasType, code)
+		}
+	}
+	owners := make(map[string]map[string]struct{}, len(terms)+len(snapshot))
+	addOwner := func(value string, tsCode string) {
+		if owners[value] == nil {
+			owners[value] = make(map[string]struct{}, 1)
+		}
+		owners[value][tsCode] = struct{}{}
+	}
+	for _, model := range snapshot {
+		if model.IsActive {
+			addOwner(NormalizeSecurityAlias(foldSecurityName(model.Name)), model.TSCode)
+		}
+	}
+	for _, term := range terms {
+		addOwner(term.value, term.tsCode)
+	}
+	all := make([]securityMasterAliasCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		// A variant spelling that is another issuer's name would turn a unique
+		// match into an ambiguity, so it is dropped.
+		if candidate.AliasType == securityAliasTypeNameVariant {
+			if ownedByOther(owners[NormalizeSecurityAlias(candidate.Alias)], candidate.TSCode) {
+				continue
+			}
+		}
+		all = append(all, candidate)
+	}
+	all = append(all, shortNameAliases(snapshot, shortNameConflicts)...)
+	return securityAliasModels(stored, all)
+}
+
+func ownedByOther(owners map[string]struct{}, tsCode string) bool {
+	for owner := range owners {
+		if owner != tsCode {
+			return true
+		}
+	}
+	return false
 }
 
 func securityAliasModels(stored []db_model.SecurityMaster, candidates []securityMasterAliasCandidate) []db_model.SecurityAlias {

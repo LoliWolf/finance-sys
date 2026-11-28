@@ -116,6 +116,13 @@ button { color: inherit; }
 .panel-header { min-height: 72px; padding: 18px 21px; display: flex; justify-content: space-between; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); }
 .panel-header h2 { margin: 0; font-family: "Iowan Old Style", "Songti SC", Georgia, serif; font-size: 20px; font-weight: 600; }
 .panel-header p { margin: 5px 0 0; color: var(--ink-soft); font-size: 11px; }
+.ranking-search { display: flex; flex-shrink: 0; align-items: center; gap: 14px; }
+.ranking-search .field { width: 220px; }
+.search-input { position: relative; }
+.search-input svg { position: absolute; top: 12px; left: 11px; color: #8e867c; pointer-events: none; }
+.search-input input { padding-left: 34px; }
+.ranking-search-hint { margin: 0; padding: 10px 21px 0; font-size: 11px; }
+.ranking-search-error { margin: 10px 21px 0; }
 .chart-panel .chart { width: 100%; padding: 8px 10px 6px; }
 
 .table-wrap { overflow-x: auto; }
@@ -337,6 +344,8 @@ button { color: inherit; }
 
 @media (max-width: 900px) {
   .app-shell { display: block; }
+  .ranking-panel .panel-header { flex-wrap: wrap; }
+  .ranking-search, .ranking-search .field { width: 100%; }
   .sidebar { width: min(86vw, 310px); transform: translateX(-102%); transition: transform .25s ease; box-shadow: 24px 0 70px rgba(0,0,0,.24); }
   .sidebar.is-open { transform: none; }
   .workspace { min-width: 0; }
