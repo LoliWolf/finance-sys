@@ -28,6 +28,7 @@ type InstrumentResolutionCandidate struct {
 	Name        string    `json:"name"`
 	AssetType   AssetType `json:"asset_type"`
 	Market      Market    `json:"market"`
+	SectorType  string    `json:"sector_type,omitempty"`
 	MatchSource string    `json:"match_source"`
 }
 

@@ -244,6 +244,104 @@ func TestCandidateAssemblerRejectsUntrackableOnly(t *testing.T) {
 	require.Equal(t, domain.InstrumentTargetKindBroadPhrase, resolutions[0].TargetKind)
 }
 
+func TestCandidateAssemblerPrefersIndustryForSameNameSectors(t *testing.T) {
+	assembler := service.NewCandidateAssembler(fakeSecurityLookup{
+		"半导体": {
+			Query:         "半导体",
+			Normalized:    "半导体",
+			DirectMatches: []domain.SecurityMaster{testSector("BK1036.DC", "半导体", "INDUSTRY")},
+			AliasMatches: []domain.SecurityAliasMatch{
+				{Alias: domain.SecurityAlias{Alias: "半导体"}, Security: testSector("BK0917.DC", "半导体概念", "CONCEPT")},
+				{Alias: domain.SecurityAlias{Alias: "半导体"}, Security: testSector("BK1036.DC", "半导体", "INDUSTRY")},
+			},
+		},
+	}, nil)
+
+	trackable, resolutions, err := assembler.Assemble(context.Background(), []domain.PlanIntent{testIntent("半导体")})
+
+	require.NoError(t, err)
+	require.Len(t, trackable, 1)
+	require.Equal(t, "BK1036.DC", trackable[0].TSCode)
+	require.Equal(t, "半导体", trackable[0].RawSymbol)
+	require.Equal(t, domain.AssetTypeSector, trackable[0].AssetType)
+	require.Equal(t, domain.MarketDC, trackable[0].Market)
+	require.Len(t, resolutions, 1)
+	require.Equal(t, domain.InstrumentResolutionStatusResolved, resolutions[0].Status)
+	require.Equal(t, domain.InstrumentTargetKindSector, resolutions[0].TargetKind)
+	require.Equal(t, "preferred industry sector index over same-name BK0917.DC", resolutions[0].Reason)
+	require.Len(t, resolutions[0].Candidates, 1)
+	require.Equal(t, "BK1036.DC", resolutions[0].Candidates[0].TSCode)
+	require.Equal(t, domain.SectorTypeIndustry, resolutions[0].Candidates[0].SectorType)
+}
+
+func TestCandidateAssemblerKeepsAmbiguityUnlessOnlySectorsWithOneIndustry(t *testing.T) {
+	cases := map[string]domain.SecurityLookupResult{
+		"stock and sectors share a name": {
+			DirectMatches: []domain.SecurityMaster{
+				testStock("300024.SZ", "机器人"),
+				testSector("BK1408.DC", "机器人", "INDUSTRY"),
+			},
+			AliasMatches: []domain.SecurityAliasMatch{{Security: testSector("BK1090.DC", "机器人概念", "CONCEPT")}},
+		},
+		"stock alias and concept": {
+			DirectMatches: []domain.SecurityMaster{testSector("BK0704.DC", "无人机", "CONCEPT")},
+			AliasMatches:  []domain.SecurityAliasMatch{{Security: testStock("688297.SH", "中无人机")}},
+		},
+		"etf and industry": {
+			DirectMatches: []domain.SecurityMaster{testSector("BK1036.DC", "半导体", "INDUSTRY")},
+			AliasMatches: []domain.SecurityAliasMatch{{Security: domain.SecurityMaster{
+				TSCode: "512480.SH", Symbol: "512480", Name: "半导体ETF", Market: "SH", AssetType: "ETF", ListStatus: "L", IsActive: true,
+			}}},
+		},
+		"two concepts without industry": {
+			DirectMatches: []domain.SecurityMaster{testSector("BK0001.DC", "甲概念", "CONCEPT"), testSector("BK0002.DC", "乙概念", "CONCEPT")},
+		},
+		"two industries": {
+			DirectMatches: []domain.SecurityMaster{testSector("BK0003.DC", "甲行业", "INDUSTRY"), testSector("BK0004.DC", "乙行业", "INDUSTRY")},
+		},
+	}
+	for name, lookup := range cases {
+		t.Run(name, func(t *testing.T) {
+			lookup.Query = "重名"
+			lookup.Normalized = "重名"
+			assembler := service.NewCandidateAssembler(fakeSecurityLookup{"重名": lookup}, nil)
+
+			trackable, resolutions, err := assembler.Assemble(context.Background(), []domain.PlanIntent{testIntent("重名")})
+
+			require.ErrorContains(t, err, `ambiguous instrument "重名"`)
+			require.Empty(t, trackable)
+			require.Len(t, resolutions, 1)
+			require.Equal(t, domain.InstrumentResolutionStatusAmbiguous, resolutions[0].Status)
+			require.Greater(t, len(resolutions[0].Candidates), 1)
+		})
+	}
+}
+
+func testSector(tsCode string, name string, sectorType string) domain.SecurityMaster {
+	return domain.SecurityMaster{
+		TSCode:     tsCode,
+		Symbol:     tsCode[:6],
+		Name:       name,
+		Market:     "DC",
+		AssetType:  "SECTOR",
+		SectorType: sectorType,
+		ListStatus: "L",
+		IsActive:   true,
+	}
+}
+
+func testStock(tsCode string, name string) domain.SecurityMaster {
+	return domain.SecurityMaster{
+		TSCode:     tsCode,
+		Symbol:     tsCode[:6],
+		Name:       name,
+		Market:     tsCode[len(tsCode)-2:],
+		AssetType:  "STOCK",
+		ListStatus: "L",
+		IsActive:   true,
+	}
+}
+
 func testIntent(symbol string) domain.PlanIntent {
 	return domain.PlanIntent{
 		Analyst:        "tester",

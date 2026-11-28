@@ -103,6 +103,19 @@ func (a *CandidateAssembler) assembleOne(ctx context.Context, intent domain.Plan
 
 	candidates := uniqueResolutionCandidates(lookup)
 	resolution.Candidates = candidates
+	if industry, ok := preferIndustrySector(candidates); ok {
+		others := make([]string, 0, len(candidates)-1)
+		for _, candidate := range candidates {
+			if candidate.TSCode != industry.TSCode {
+				others = append(others, candidate.TSCode)
+			}
+		}
+		resolution.Status = domain.InstrumentResolutionStatusResolved
+		resolution.TargetKind = domain.InstrumentTargetKindSector
+		resolution.Reason = "preferred industry sector index over same-name " + strings.Join(others, ", ")
+		resolution.Candidates = []domain.InstrumentResolutionCandidate{industry}
+		return toTrackablePlanIntent(intent, industry), resolution, nil
+	}
 	switch len(candidates) {
 	case 1:
 		candidate := candidates[0]
@@ -138,6 +151,33 @@ func (a *CandidateAssembler) assembleOne(ctx context.Context, intent domain.Plan
 	return domain.TrackablePlanIntent{}, resolution, fmt.Errorf("security not found for instrument %q", rawSymbol)
 }
 
+// preferIndustrySector resolves a name shared only by East Money sector
+// indices, such as an industry and its same-name concept, to the single
+// industry index. A stock or ETF candidate, or zero or several industry
+// indices, keeps the name ambiguous.
+func preferIndustrySector(candidates []domain.InstrumentResolutionCandidate) (domain.InstrumentResolutionCandidate, bool) {
+	if len(candidates) < 2 {
+		return domain.InstrumentResolutionCandidate{}, false
+	}
+	industry := -1
+	for index, candidate := range candidates {
+		if candidate.AssetType != domain.AssetTypeSector {
+			return domain.InstrumentResolutionCandidate{}, false
+		}
+		if candidate.SectorType != domain.SectorTypeIndustry {
+			continue
+		}
+		if industry >= 0 {
+			return domain.InstrumentResolutionCandidate{}, false
+		}
+		industry = index
+	}
+	if industry < 0 {
+		return domain.InstrumentResolutionCandidate{}, false
+	}
+	return candidates[industry], true
+}
+
 func uniqueResolutionCandidates(lookup domain.SecurityLookupResult) []domain.InstrumentResolutionCandidate {
 	candidates := make([]domain.InstrumentResolutionCandidate, 0, len(lookup.DirectMatches)+len(lookup.AliasMatches))
 	seen := make(map[string]struct{})
@@ -164,6 +204,7 @@ func uniqueResolutionCandidates(lookup domain.SecurityLookupResult) []domain.Ins
 			Name:        strings.TrimSpace(security.Name),
 			AssetType:   assetType,
 			Market:      market,
+			SectorType:  strings.ToUpper(strings.TrimSpace(security.SectorType)),
 			MatchSource: source,
 		})
 	}
