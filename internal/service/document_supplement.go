@@ -22,6 +22,10 @@ var (
 
 const analysisOperationSupplement = "supplement"
 
+// A RUNNING resolution run older than the analysis budget plus this grace was
+// left by a process that stopped mid-analysis; it cannot still be writing.
+const orphanedAnalysisRunGrace = 5 * time.Minute
+
 // analysisOperationContextKey names a non-default analysis operation in the
 // resolution run's metadata, such as a supplement.
 type analysisOperationContextKey struct{}
@@ -80,8 +84,9 @@ func (s *DocumentService) prepareDocumentSupplement(ctx context.Context, id int6
 	if err != nil {
 		return nil, err
 	}
+	budget, now := analysisBudget(s.currentConfig()), time.Now()
 	for _, run := range runs {
-		if run.Status == string(domain.ResolutionRunStatusRunning) {
+		if liveAnalysisRun(run, budget, now) {
 			return nil, ErrDocumentAnalysisBusy
 		}
 	}
@@ -120,6 +125,13 @@ func (s *DocumentService) prepareDocumentSupplement(ctx context.Context, id int6
 		return nil, ErrDocumentSupplementNoParsedText
 	}
 	return &documentSupplement{document: mapDocument(model), status: model.Status, date: date, parseRun: parseRun, covered: covered}, nil
+}
+
+func liveAnalysisRun(run db_model.InstrumentResolutionRun, budget time.Duration, now time.Time) bool {
+	if run.Status != string(domain.ResolutionRunStatusRunning) {
+		return false
+	}
+	return budget <= 0 || now.Sub(run.StartedAt) < budget+orphanedAnalysisRunGrace
 }
 
 // documentCoverage lists the securities a document already recommends. They
@@ -193,13 +205,9 @@ func supplementFoundNothing(resolutions []domain.InstrumentResolution) bool {
 
 func (s *DocumentService) runDocumentSupplement(ctx context.Context, job *documentSupplement) (*DocumentSupplementResult, error) {
 	cfg := s.currentConfig()
-	budgetMS := cfg.LLM.TimeoutMS
-	if cfg.Agent.Enabled {
-		budgetMS = cfg.Agent.TimeoutMS
-	}
-	if budgetMS > 0 {
+	if budget := analysisBudget(cfg); budget > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(budgetMS)*time.Millisecond)
+		ctx, cancel = context.WithTimeout(ctx, budget)
 		defer cancel()
 	}
 	ctx = domain.ContextWithTradeDate(ctx, job.date)
@@ -239,6 +247,13 @@ func (s *DocumentService) runDocumentSupplement(ctx context.Context, job *docume
 			return result, nil
 		}
 		return nil, err
+	}
+	if len(intents) == 0 {
+		if obsErr := finishFailed(analysis, intents, nil, errors.New("no plan intents to assemble"), "NO_PLAN_INTENT"); obsErr != nil {
+			return nil, obsErr
+		}
+		result.Note = "rerun extracted no recommendation"
+		return result, nil
 	}
 	for _, intent := range intents {
 		if err := llm.ValidateIntent(intent); err != nil {

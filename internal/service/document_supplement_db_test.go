@@ -89,6 +89,7 @@ func supplementTestService(t *testing.T, status string) (*DocumentService, *fake
 	}
 	cfg := &config.Config{}
 	cfg.Meta.ConfigVersion = 87
+	cfg.LLM.TimeoutMS = 600000
 	cfg.Agent.Observation = config.ObservationConfig{Enabled: true, PersistSuccess: true, PersistFailure: true, MaxJSONBytes: 1 << 20}
 	analyzer := &fakePlanAnalyzer{}
 	s := NewDocumentService(db, config.NewRuntime(&config.Snapshot{Config: cfg}), nil, analyzer, NewCandidateAssembler(NewSecurityService(db, nil), nil), unexpectedRules{t}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -168,6 +169,30 @@ func TestSupplementAnalyzerFailureKeepsTheFinishedStatus(t *testing.T) {
 	require.Equal(t, "FAILED", latestSupplementRun(t, s).Status)
 	_, err = s.acquireDocumentAnalysis(1)
 	require.NoError(t, err, "the document lock is released")
+}
+
+func TestSupplementTreatsAnEmptyRerunAsNothingToAdd(t *testing.T) {
+	s, _ := supplementTestService(t, "PLANNED")
+
+	result, err := s.SupplementParsedDocument(context.Background(), 1, nil)
+
+	require.NoError(t, err)
+	require.Equal(t, "rerun extracted no recommendation", result.Note)
+	requireRecordedRecommendationUntouched(t, s)
+	require.Equal(t, "FAILED", latestSupplementRun(t, s).Status)
+}
+
+func TestSupplementIgnoresARunningRecordLeftByAStoppedProcess(t *testing.T) {
+	s, analyzer := supplementTestService(t, "PLANNED")
+	require.NoError(t, s.db.Model(&db_model.InstrumentResolutionRun{}).Where("id = ?", 9).
+		Updates(map[string]any{"status": "RUNNING", "started_at": time.Now().Add(-48 * time.Hour)}).Error)
+	analyzer.intents = []domain.PlanIntent{supplementIntent("胜宏科技")}
+
+	result, err := s.SupplementParsedDocument(context.Background(), 1, nil)
+
+	require.NoError(t, err)
+	require.Equal(t, 1, analyzer.calls)
+	require.Equal(t, []string{"300476.SZ"}, result.Kept)
 }
 
 func TestSupplementRejectsUnfinishedOrConflictingDocumentsBeforeAnalysis(t *testing.T) {
