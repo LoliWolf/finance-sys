@@ -81,8 +81,10 @@ func (o *ResolutionObserver) FinishSucceeded(ctx context.Context, tx *gorm.DB, r
 		return nil
 	}
 	if !cfg.Agent.Observation.PersistSuccess {
-		if err := dal.UntrackableTargets.DeactivateByDocumentID(ctx, tx, run.DocumentID); err != nil {
-			return err
+		if replacesUntrackableTargets(run) {
+			if err := dal.UntrackableTargets.DeactivateByDocumentID(ctx, tx, run.DocumentID); err != nil {
+				return err
+			}
 		}
 		return dal.InstrumentResolutionRuns.DeleteByID(ctx, tx, run.ID)
 	}
@@ -100,11 +102,13 @@ func (o *ResolutionObserver) FinishSucceeded(ctx context.Context, tx *gorm.DB, r
 	if err := dal.InstrumentResolutionRuns.UpdateByID(ctx, tx, run.ID, values); err != nil {
 		return err
 	}
-	if err := dal.UntrackableTargets.DeactivateByDocumentID(ctx, tx, run.DocumentID); err != nil {
-		return err
-	}
-	if err := dal.UntrackableTargets.CreateBatch(ctx, tx, untrackables); err != nil {
-		return err
+	if replacesUntrackableTargets(run) {
+		if err := dal.UntrackableTargets.DeactivateByDocumentID(ctx, tx, run.DocumentID); err != nil {
+			return err
+		}
+		if err := dal.UntrackableTargets.CreateBatch(ctx, tx, untrackables); err != nil {
+			return err
+		}
 	}
 	o.logFinish(ctx, run.ID, values)
 	return nil
@@ -139,11 +143,13 @@ func (o *ResolutionObserver) FinishFailed(ctx context.Context, db *gorm.DB, run 
 		if err := dal.InstrumentResolutionRuns.UpdateByID(ctx, tx, run.ID, values); err != nil {
 			return err
 		}
-		if err := dal.UntrackableTargets.DeactivateByDocumentID(ctx, tx, run.DocumentID); err != nil {
-			return err
-		}
-		if err := dal.UntrackableTargets.CreateBatch(ctx, tx, untrackables); err != nil {
-			return err
+		if replacesUntrackableTargets(run) {
+			if err := dal.UntrackableTargets.DeactivateByDocumentID(ctx, tx, run.DocumentID); err != nil {
+				return err
+			}
+			if err := dal.UntrackableTargets.CreateBatch(ctx, tx, untrackables); err != nil {
+				return err
+			}
 		}
 		o.logFinish(ctx, run.ID, values)
 		return nil
@@ -445,6 +451,16 @@ func retainResolutionRunContext(run *db_model.InstrumentResolutionRun, target ma
 			}
 		}
 	}
+}
+
+// replacesUntrackableTargets reports whether a finished run becomes the
+// document's untrackable-target view. A supplement run only records what it
+// saw: targets it could not fill stay open for a later supplement.
+func replacesUntrackableTargets(run *db_model.InstrumentResolutionRun) bool {
+	var metadata struct {
+		Operation string `json:"operation"`
+	}
+	return json.Unmarshal(run.RawMetadataJSON, &metadata) != nil || metadata.Operation != analysisOperationSupplement
 }
 
 func buildRawMetadata(analysis AnalysisObservation, cause error) map[string]any {

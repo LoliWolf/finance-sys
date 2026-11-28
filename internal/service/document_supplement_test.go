@@ -30,21 +30,23 @@ func TestDocumentCoverageListsRecommendedSecuritiesOnTheirDate(t *testing.T) {
 	require.ErrorIs(t, err, ErrDocumentRetryDateConflict)
 }
 
-func TestSplitSupplementIntentsOnlyAddsUncoveredSecuritiesOnce(t *testing.T) {
+func TestSplitSupplementIntentsOnlyAddsEachGapOnce(t *testing.T) {
 	intent := func(code string, direction domain.TradeDirection) domain.TrackablePlanIntent {
 		return domain.TrackablePlanIntent{TSCode: code, Direction: direction}
 	}
-	added, kept := splitSupplementIntents([]domain.TrackablePlanIntent{
+	added, kept, ignored := splitSupplementIntents([]domain.TrackablePlanIntent{
 		intent("300476.SZ", domain.TradeDirectionShort), // covered: the recorded LONG stays
 		intent("BK0478.DC", domain.TradeDirectionLong),
 		intent("bk0478.dc", domain.TradeDirectionLong),
 		intent("300750.SZ", domain.TradeDirectionLong),
 		intent("300476.SZ", domain.TradeDirectionLong),
-	}, map[string]struct{}{"300476.SZ": {}})
+		intent("600000.SH", domain.TradeDirectionLong), // never a gap of this document
+	}, map[string]struct{}{"300476.SZ": {}}, map[string][]int64{"BK0478.DC": {7}, "300750.SZ": {8, 9}})
 
 	require.Equal(t, []string{"BK0478.DC", "300750.SZ"}, []string{added[0].TSCode, added[1].TSCode})
 	require.Len(t, added, 2)
 	require.Equal(t, []string{"300476.SZ"}, kept)
+	require.Equal(t, []string{"600000.SH"}, ignored)
 }
 
 func TestSupplementFoundNothingOnlyForContentOutcomes(t *testing.T) {
