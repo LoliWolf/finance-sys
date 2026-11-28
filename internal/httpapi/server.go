@@ -39,20 +39,21 @@ type wireDeskRunEnqueuer interface {
 }
 
 type Server struct {
-	wireDeskRuns  wireDeskRunEnqueuer
-	db            *gorm.DB
-	runtime       *config.Runtime
-	documents     *service.DocumentService
-	documentRetry failedDocumentRetrier
-	security      *service.SecurityService
-	marketData    marketDataService
-	evaluation    recommendationEvaluationService
-	stats         performanceStatsService
-	trading       *tradingservice.Service
-	reloader      ConfigReloader
-	logger        *slog.Logger
-	bridgeNonceMu sync.Mutex
-	bridgeNonces  map[string]time.Time
+	wireDeskRuns       wireDeskRunEnqueuer
+	db                 *gorm.DB
+	runtime            *config.Runtime
+	documents          *service.DocumentService
+	documentRetry      failedDocumentRetrier
+	documentSupplement documentSupplementer
+	security           *service.SecurityService
+	marketData         marketDataService
+	evaluation         recommendationEvaluationService
+	stats              performanceStatsService
+	trading            *tradingservice.Service
+	reloader           ConfigReloader
+	logger             *slog.Logger
+	bridgeNonceMu      sync.Mutex
+	bridgeNonces       map[string]time.Time
 }
 
 type marketDataService interface {
@@ -63,6 +64,10 @@ type marketDataService interface {
 
 type failedDocumentRetrier interface {
 	RetryFailedDocument(context.Context, int64, *time.Time) (*service.DocumentRetryResult, error)
+}
+
+type documentSupplementer interface {
+	SupplementParsedDocument(context.Context, int64, *time.Time) (*service.DocumentSupplementResult, error)
 }
 
 type recommendationEvaluationService interface {
@@ -101,23 +106,26 @@ func NewServer(
 	logger *slog.Logger,
 ) *Server {
 	var retry failedDocumentRetrier
+	var supplement documentSupplementer
 	if documents != nil {
 		retry = documents
+		supplement = documents
 	}
 	return &Server{
-		db:            db,
-		runtime:       runtime,
-		documents:     documents,
-		documentRetry: retry,
-		security:      security,
-		marketData:    marketData,
-		evaluation:    evaluation,
-		stats:         performanceStats,
-		trading:       trading,
-		wireDeskRuns:  wireDeskRuns,
-		reloader:      reloader,
-		logger:        logger,
-		bridgeNonces:  make(map[string]time.Time),
+		db:                 db,
+		runtime:            runtime,
+		documents:          documents,
+		documentRetry:      retry,
+		documentSupplement: supplement,
+		security:           security,
+		marketData:         marketData,
+		evaluation:         evaluation,
+		stats:              performanceStats,
+		trading:            trading,
+		wireDeskRuns:       wireDeskRuns,
+		reloader:           reloader,
+		logger:             logger,
+		bridgeNonces:       make(map[string]time.Time),
 	}
 }
 
@@ -144,6 +152,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/documents/evaluation-runs", s.handleCreateDocumentEvaluationRun)
 		r.Post("/documents/{id}/analyze", s.handleAnalyzeDocument)
 		r.Post("/documents/{id}/retry-analysis", s.handleRetryDocumentAnalysis)
+		r.Post("/documents/{id}/supplement-analysis", s.handleSupplementDocumentAnalysis)
 		r.Post("/admin/documents/{id}/untrackable-targets/{targetID}/recover", s.handleRecoverUntrackableTarget)
 		r.Get("/documents/{id}/report", s.handleGetDocumentReport)
 		r.Get("/documents/{id}/plans", s.handleListDocumentPlans)

@@ -22,27 +22,10 @@ func (s *Server) handleRetryDocumentAnalysis(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	var body struct {
-		TradeDate string `json:"trade_date"`
-	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, err)
-		return
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, errors.New("expected one JSON object"))
-		return
-	}
-	date, present, err := parseOptionalTradeDate(body.TradeDate)
+	requested, err := decodeRerunTradeDate(w, r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
-	}
-	var requested *time.Time
-	if present {
-		requested = &date
 	}
 	result, err := s.documentRetry.RetryFailedDocument(r.Context(), id, requested)
 	switch {
@@ -57,4 +40,25 @@ func (s *Server) handleRetryDocumentAnalysis(w http.ResponseWriter, r *http.Requ
 	default:
 		writeJSON(w, http.StatusOK, result)
 	}
+}
+
+// decodeRerunTradeDate reads the optional {"trade_date":"YYYY-MM-DD"} body of
+// a document rerun; nil means the service uses the recorded date.
+func decodeRerunTradeDate(w http.ResponseWriter, r *http.Request) (*time.Time, error) {
+	var body struct {
+		TradeDate string `json:"trade_date"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return nil, errors.New("expected one JSON object")
+	}
+	date, present, err := parseOptionalTradeDate(body.TradeDate)
+	if err != nil || !present {
+		return nil, err
+	}
+	return &date, nil
 }

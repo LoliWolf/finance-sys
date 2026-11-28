@@ -19,7 +19,7 @@ const (
 
 // Every security master refresh regenerates these alias types from scratch, so a
 // short name that stops being unique is withdrawn instead of lingering.
-var generatedSecurityAliasTypes = []string{securityAliasTypeNameVariant, securityAliasTypeShortName}
+var generatedSecurityAliasTypes = []string{securityAliasTypeNameVariant, securityAliasTypeShortName, securityAliasTypeSectorShortName}
 
 // foldSecurityName folds full-width letters, digits and brackets so that
 // "京东方Ａ" and "京东方A" compare equal.

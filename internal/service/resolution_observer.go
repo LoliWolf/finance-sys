@@ -39,6 +39,9 @@ func (o *ResolutionObserver) Start(ctx context.Context, db *gorm.DB, document *d
 	if date, ok := domain.TradeDateFromContext(ctx); ok {
 		metadata["trade_date"] = date.Format(time.DateOnly)
 	}
+	if operation, ok := ctx.Value(analysisOperationContextKey{}).(string); ok && operation != "" {
+		metadata["operation"] = operation
+	}
 	rawMetadata, err := json.Marshal(metadata)
 	if err != nil {
 		return nil, err
@@ -88,7 +91,7 @@ func (o *ResolutionObserver) FinishSucceeded(ctx context.Context, tx *gorm.DB, r
 	toolTraces := buildToolTraces(analysis, cfg.Agent.Observation.PersistToolTraces)
 	shadowCompare := buildShadowCompare(analysis, intents, plans, nil)
 	rawMetadata := buildRawMetadata(analysis, nil)
-	retainResolutionTradeDate(run, rawMetadata)
+	retainResolutionRunContext(run, rawMetadata)
 	finishedAt := time.Now()
 	values, err := o.finishValues(cfg, analysis, domain.ResolutionRunStatusSucceeded, "", "", len(intents), len(plans), len(untrackables), targets, toolTraces, shadowCompare, rawMetadata, run.StartedAt, finishedAt)
 	if err != nil {
@@ -126,7 +129,7 @@ func (o *ResolutionObserver) FinishFailed(ctx context.Context, db *gorm.DB, run 
 	toolTraces := buildToolTraces(analysis, cfg.Agent.Observation.PersistToolTraces)
 	shadowCompare := buildShadowCompare(analysis, intents, nil, cause)
 	rawMetadata := buildRawMetadata(analysis, cause)
-	retainResolutionTradeDate(run, rawMetadata)
+	retainResolutionRunContext(run, rawMetadata)
 	finishedAt := time.Now()
 	values, err := o.finishValues(cfg, analysis, domain.ResolutionRunStatusFailed, errorCode, safeError(cause), len(intents), 0, len(untrackables), targets, toolTraces, shadowCompare, rawMetadata, run.StartedAt, finishedAt)
 	if err != nil {
@@ -431,11 +434,15 @@ func buildShadowCompare(analysis AnalysisObservation, intents []domain.PlanInten
 	return compare
 }
 
-func retainResolutionTradeDate(run *db_model.InstrumentResolutionRun, target map[string]any) {
+// retainResolutionRunContext keeps the trade date and operation recorded when
+// the run started.
+func retainResolutionRunContext(run *db_model.InstrumentResolutionRun, target map[string]any) {
 	var original map[string]any
 	if run != nil && json.Unmarshal(run.RawMetadataJSON, &original) == nil {
-		if date, ok := original["trade_date"].(string); ok && date != "" {
-			target["trade_date"] = date
+		for _, key := range []string{"trade_date", "operation"} {
+			if value, ok := original[key].(string); ok && value != "" {
+				target[key] = value
+			}
 		}
 	}
 }
