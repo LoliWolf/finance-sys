@@ -305,11 +305,16 @@ func masterAliases(model db_model.SecurityMaster) []securityMasterAliasCandidate
 		variants := []string{model.Name, model.Name + "板块", base, base + "板块"}
 		switch model.SectorType {
 		case "CONCEPT":
-			variants = append(variants, base+"概念", base+"概念板块", base+"主题")
+			variants = append(variants, base+"概念", base+"概念板块", base+"主题", base+"概念股")
 		case "INDUSTRY":
 			variants = append(variants, base+"行业", base+"行业板块")
 		case "REGION":
 			variants = append(variants, base+"地域", base+"区域板块")
+		}
+		// "银行股", "黄金股": a board's stocks written as one target. A levelled
+		// industry gets this form from its short name instead.
+		if _, level := industryLevelBase(foldSecurityName(base)); (model.SectorType == "CONCEPT" || model.SectorType == "INDUSTRY") && level == 0 && !strings.HasSuffix(base, "股") {
+			variants = append(variants, base+"股")
 		}
 		for _, variant := range variants {
 			values = append(values, securityMasterAliasCandidate{TSCode: model.TSCode, Alias: variant, AliasType: "SECTOR_VARIANT", Confidence: 0.95})
@@ -378,6 +383,13 @@ func refreshedAliasModels(stored []db_model.SecurityMaster, snapshot []db_model.
 		}
 		all = append(all, candidate)
 	}
+	// Board short names come first: a stock short name may not take "化工" or
+	// "光伏" from the board they abbreviate.
+	sectorShortNames := sectorShortNameAliases(snapshot, owners)
+	for _, candidate := range sectorShortNames {
+		shortNameConflicts = append(shortNameConflicts, securityTerm{value: NormalizeSecurityAlias(foldSecurityName(candidate.Alias)), tsCode: candidate.TSCode})
+	}
+	all = append(all, sectorShortNames...)
 	all = append(all, shortNameAliases(snapshot, shortNameConflicts)...)
 	return securityAliasModels(stored, all)
 }

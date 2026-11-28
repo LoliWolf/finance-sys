@@ -28,15 +28,16 @@ func TestRetryDocumentDateNeverUsesToday(t *testing.T) {
 }
 
 func TestRetryUsesPreviouslyRecordedDateAndPreservesAuditMetadata(t *testing.T) {
-	run := db_model.InstrumentResolutionRun{RawMetadataJSON: []byte(`{"trade_date":"2024-01-03"}`)}
+	run := db_model.InstrumentResolutionRun{RawMetadataJSON: []byte(`{"trade_date":"2024-01-03","operation":"supplement"}`)}
 	date, err := retryDocumentDate([]db_model.InstrumentResolutionRun{run}, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, "2024-01-03", date.Format(time.DateOnly))
 	metadata := buildRawMetadata(AnalysisObservation{}, nil)
-	retainResolutionTradeDate(&run, metadata)
+	retainResolutionRunContext(&run, metadata)
 	raw, err := json.Marshal(metadata)
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"trade_date":"2024-01-03"`)
+	require.Contains(t, string(raw), `"operation":"supplement"`)
 }
 
 func TestDocumentAnalysisGuardRejectsDuplicateAndReleases(t *testing.T) {

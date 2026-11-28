@@ -541,61 +541,78 @@ func (s *DocumentService) analyzeWithObservation(ctx context.Context, document d
 }
 
 func (s *DocumentService) replacePlansByDocumentID(ctx context.Context, document domain.Document, plans []domain.CandidatePlan, sectorIntents []domain.TrackablePlanIntent, recommendDate time.Time, parseRunID int64, resolutionRun *db_model.InstrumentResolutionRun, analysis AnalysisObservation, intents []domain.PlanIntent, resolutions []domain.InstrumentResolution) ([]domain.CandidatePlan, error) {
+	var items []domain.CandidatePlan
+	err := s.runDocumentTransaction(ctx, document.ID, "replace plans", func(tx *gorm.DB) error {
+		items = make([]domain.CandidatePlan, 0, len(plans))
+		if err := dal.RecommendationEvents.DeleteDirectSectorEventsByDocumentID(ctx, tx, document.ID); err != nil {
+			return err
+		}
+		if err := dal.TradeCandidatePlans.DeleteByDocumentID(ctx, tx, document.ID); err != nil {
+			return err
+		}
+		for _, plan := range plans {
+			item, err := s.createPlanWithRecommendation(ctx, tx, document, plan)
+			if err != nil {
+				return err
+			}
+			items = append(items, *item)
+		}
+		for _, intent := range sectorIntents {
+			if _, err := s.upsertRecommendationEventForSector(ctx, tx, document, parseRunID, intent, recommendDate); err != nil {
+				return err
+			}
+		}
+		return s.observer.FinishSucceeded(ctx, tx, resolutionRun, analysis, intents, resolutions, items)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func (s *DocumentService) createPlanWithRecommendation(ctx context.Context, tx *gorm.DB, document domain.Document, plan domain.CandidatePlan) (*domain.CandidatePlan, error) {
+	model, err := candidatePlanToModel(plan)
+	if err != nil {
+		return nil, err
+	}
+	if err := dal.TradeCandidatePlans.Create(ctx, tx, model); err != nil {
+		return nil, err
+	}
+	item, err := mapPlan(model)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.upsertRecommendationEventForPlan(ctx, tx, document, *item); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+// runDocumentTransaction retries a document's write transaction after deadlocks
+// and lock wait timeouts, which concurrent analyses touching the same bloggers
+// or recommendations can hit.
+func (s *DocumentService) runDocumentTransaction(ctx context.Context, documentID int64, operation string, write func(tx *gorm.DB) error) error {
 	const maxAttempts = 8
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		items := make([]domain.CandidatePlan, 0, len(plans))
-		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := dal.RecommendationEvents.DeleteDirectSectorEventsByDocumentID(ctx, tx, document.ID); err != nil {
-				return err
-			}
-			if err := dal.TradeCandidatePlans.DeleteByDocumentID(ctx, tx, document.ID); err != nil {
-				return err
-			}
-			for _, plan := range plans {
-				model, err := candidatePlanToModel(plan)
-				if err != nil {
-					return err
-				}
-				if err := dal.TradeCandidatePlans.Create(ctx, tx, model); err != nil {
-					return err
-				}
-				item, err := mapPlan(model)
-				if err != nil {
-					return err
-				}
-				if _, err := s.upsertRecommendationEventForPlan(ctx, tx, document, *item); err != nil {
-					return err
-				}
-				items = append(items, *item)
-			}
-			for _, intent := range sectorIntents {
-				if _, err := s.upsertRecommendationEventForSector(ctx, tx, document, parseRunID, intent, recommendDate); err != nil {
-					return err
-				}
-			}
-			if err := s.observer.FinishSucceeded(ctx, tx, resolutionRun, analysis, intents, resolutions, items); err != nil {
-				return err
-			}
-			return nil
-		})
+		err := s.db.WithContext(ctx).Transaction(write)
 		if err == nil {
-			return items, nil
+			return nil
 		}
 		lastErr = err
 		if !isRetryableDBTransactionError(err) || attempt == maxAttempts {
 			break
 		}
 		if s.logger != nil {
-			s.logger.WarnContext(ctx, "document service replace plans retrying after transient db error", "document_id", document.ID, "attempt", attempt, "error", err)
+			s.logger.WarnContext(ctx, "document service write retrying after transient db error", "operation", operation, "document_id", documentID, "attempt", attempt, "error", err)
 		}
 		select {
 		case <-time.After(time.Duration(attempt*attempt) * 50 * time.Millisecond):
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
 	}
-	return nil, lastErr
+	return lastErr
 }
 
 func isRetryableDBTransactionError(err error) bool {
