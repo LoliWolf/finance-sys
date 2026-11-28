@@ -124,7 +124,13 @@ func (s *SecurityService) resolveCandidates(ctx context.Context, query string, m
 	if err != nil {
 		return nil, err
 	}
-	candidates := filterTrackableResolutionCandidates(uniqueResolutionCandidates(lookup), includeSectors)
+	candidates := uniqueResolutionCandidates(lookup)
+	// Same rule as CandidateAssembler, so the Agent resolves the name itself
+	// instead of reporting a same-name sector pair as untrackable.
+	if industry, ok := preferIndustrySector(candidates); ok {
+		candidates = []domain.InstrumentResolutionCandidate{industry}
+	}
+	candidates = filterTrackableResolutionCandidates(candidates, includeSectors)
 	if maxCandidates > 0 && len(candidates) > maxCandidates {
 		candidates = candidates[:maxCandidates]
 	}

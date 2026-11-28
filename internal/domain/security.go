@@ -2,6 +2,9 @@ package domain
 
 import "time"
 
+// SectorTypeIndustry marks an East Money industry index in security_master.
+const SectorTypeIndustry = "INDUSTRY"
+
 type SecurityMaster struct {
 	ID         int64      `json:"id"`
 	TSCode     string     `json:"ts_code"`
