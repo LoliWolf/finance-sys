@@ -149,8 +149,7 @@ func Validate(cfg *Config) error {
 			require(cfg.MarketData.Enabled && cfg.MarketData.SecurityMaster.Enabled, "market_data.security_master must be enabled when scheduler.security_master_refresh is enabled")
 		}
 		if cfg.Scheduler.RecommendationEvaluationRecent.Enabled {
-			validateDailySchedule("scheduler.recommendation_evaluation_recent", cfg.Scheduler.RecommendationEvaluationRecent.DailyTaskScheduleConfig, require)
-			require(cfg.Scheduler.RecommendationEvaluationRecent.LookbackDays > 0, "scheduler.recommendation_evaluation_recent.lookback_days must be positive when enabled")
+			validateDailySchedule("scheduler.recommendation_evaluation_recent", cfg.Scheduler.RecommendationEvaluationRecent, require)
 			require(cfg.Evaluation.Enabled && cfg.Evaluation.RecommendationPerformance.Enabled, "evaluation.recommendation_performance must be enabled when scheduler.recommendation_evaluation_recent is enabled")
 			require(cfg.Evaluation.RecommendationPerformance.AsyncWorker.Enabled, "evaluation.recommendation_performance.async_worker must be enabled when scheduler.recommendation_evaluation_recent is enabled")
 		}

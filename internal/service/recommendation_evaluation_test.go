@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"finance-sys/internal/config"
+	"finance-sys/internal/dal"
 
 	"github.com/stretchr/testify/require"
 )
@@ -51,6 +52,26 @@ func TestNormalizeRecommendationEvaluationRequestRejectsInvalidDateAndWindow(t *
 
 	_, err = normalizeRecommendationEvaluationRequest(RecommendationEvaluationRequest{Windows: []int{20}}, cfg)
 	require.ErrorContains(t, err, "window 20 is not configured")
+}
+
+func TestEvaluationFilterResolvesUnfinishedAgainstTheCurrentConfig(t *testing.T) {
+	cfg := config.RecommendationPerformanceConfig{Windows: []int{1, 5, 90}, CalcVersion: "rec-performance-v4-adjusted", QuoteSource: "TUSHARE"}
+	onlyActive := false
+
+	params, err := normalizeRecommendationEvaluationRequest(RecommendationEvaluationRequest{OnlyActive: &onlyActive, OnlyUnfinished: true}, cfg)
+	require.NoError(t, err)
+	require.True(t, params.OnlyUnfinished)
+	filter, err := evaluationFilterFromParams(params, cfg)
+	require.NoError(t, err)
+	require.Equal(t, &dal.UnfinishedMetricFilter{Windows: []int{1, 5, 90}, CalcVersion: "rec-performance-v4-adjusted", QuoteSource: "TUSHARE"}, filter.Unfinished)
+	require.Nil(t, filter.DateFrom)
+	require.Nil(t, filter.DateTo)
+
+	params, err = normalizeRecommendationEvaluationRequest(RecommendationEvaluationRequest{OnlyActive: &onlyActive}, cfg)
+	require.NoError(t, err)
+	filter, err = evaluationFilterFromParams(params, cfg)
+	require.NoError(t, err)
+	require.Nil(t, filter.Unfinished, "plain runs keep selecting by their filters only")
 }
 
 func TestEvaluationTSCodesUsesMarketAndStableFallbackOrder(t *testing.T) {

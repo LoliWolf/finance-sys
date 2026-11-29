@@ -315,8 +315,7 @@
     "recommendation_evaluation_recent": {
       "enabled": false,
       "hour": 4,
-      "minute": 0,
-      "lookback_days": 160
+      "minute": 0
     },
     "openlist_document_ingestion": {
       "enabled": false,

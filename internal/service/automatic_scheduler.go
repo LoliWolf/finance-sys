@@ -241,12 +241,14 @@ func (s *AutomaticScheduler) enqueueDueTasks(ctx context.Context, cfg *config.Co
 	if evaluationSchedule.Enabled {
 		scheduledAt := dailyScheduledAt(now, evaluationSchedule.Hour, evaluationSchedule.Minute)
 		if !now.Before(scheduledAt) {
+			// Select by unfinished windows rather than a recommend-date lookback:
+			// a 90-trading-day window spans up to ~143 calendar days, and late
+			// quote backfills can complete windows of any age.
 			onlyActive := false
 			request := RecommendationEvaluationRequest{
-				DateFrom:     scheduledAt.AddDate(0, 0, -evaluationSchedule.LookbackDays).Format(time.DateOnly),
-				DateTo:       scheduledAt.Format(time.DateOnly),
-				ForceRebuild: false,
-				OnlyActive:   &onlyActive,
+				ForceRebuild:   false,
+				OnlyActive:     &onlyActive,
+				OnlyUnfinished: true,
 			}
 			if _, _, err := s.tasks.Enqueue(
 				ctx,

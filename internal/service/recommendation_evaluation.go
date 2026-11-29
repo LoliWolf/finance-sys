@@ -46,6 +46,9 @@ type RecommendationEvaluationRequest struct {
 	ForceRebuild      bool     `json:"force_rebuild"`
 	OnlyActive        *bool    `json:"only_active,omitempty"`
 	ExcludeSuperseded bool     `json:"exclude_superseded,omitempty"`
+	// OnlyUnfinished selects events that still lack a READY metric of the
+	// current calc version for one of the windows, whatever their date.
+	OnlyUnfinished bool `json:"only_unfinished,omitempty"`
 }
 
 type RecommendationEvaluationRunParams struct {
@@ -59,6 +62,7 @@ type RecommendationEvaluationRunParams struct {
 	ForceRebuild      bool     `json:"force_rebuild"`
 	OnlyActive        bool     `json:"only_active"`
 	ExcludeSuperseded bool     `json:"exclude_superseded,omitempty"`
+	OnlyUnfinished    bool     `json:"only_unfinished,omitempty"`
 }
 
 type RecommendationEvaluationRunResponse struct {
@@ -217,7 +221,7 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 	if err != nil {
 		return s.failRun(ctx, runID, "CONFIG_ERROR", err)
 	}
-	filter, err := evaluationFilterFromParams(params)
+	filter, err := evaluationFilterFromParams(params, performanceConfig)
 	if err != nil {
 		return s.failRun(ctx, runID, "INVALID_REQUEST_PARAMS", err)
 	}
@@ -516,6 +520,7 @@ func normalizeRecommendationEvaluationRequest(request RecommendationEvaluationRe
 		ForceRebuild:      request.ForceRebuild,
 		OnlyActive:        true,
 		ExcludeSuperseded: request.ExcludeSuperseded,
+		OnlyUnfinished:    request.OnlyUnfinished,
 	}
 	if request.OnlyActive != nil {
 		params.OnlyActive = *request.OnlyActive
@@ -557,7 +562,10 @@ func normalizeRecommendationEvaluationRequest(request RecommendationEvaluationRe
 	return params, nil
 }
 
-func evaluationFilterFromParams(params RecommendationEvaluationRunParams) (dal.RecommendationEventEvaluationFilter, error) {
+// evaluationFilterFromParams resolves "unfinished" against the calc version
+// and quote source in force when the run executes, the same ones the
+// per-window READY skip compares with.
+func evaluationFilterFromParams(params RecommendationEvaluationRunParams, cfg config.RecommendationPerformanceConfig) (dal.RecommendationEventEvaluationFilter, error) {
 	filter := dal.RecommendationEventEvaluationFilter{
 		DocumentIDs:       params.DocumentIDs,
 		BloggerIDs:        params.BloggerIDs,
@@ -565,6 +573,9 @@ func evaluationFilterFromParams(params RecommendationEvaluationRunParams) (dal.R
 		EventIDs:          params.EventIDs,
 		OnlyActive:        params.OnlyActive,
 		ExcludeSuperseded: params.ExcludeSuperseded,
+	}
+	if params.OnlyUnfinished {
+		filter.Unfinished = &dal.UnfinishedMetricFilter{Windows: params.Windows, CalcVersion: cfg.CalcVersion, QuoteSource: cfg.QuoteSource}
 	}
 	if params.DateFrom != "" {
 		value, err := time.Parse(time.DateOnly, params.DateFrom)

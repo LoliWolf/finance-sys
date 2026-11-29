@@ -24,8 +24,18 @@ type RecommendationEventEvaluationFilter struct {
 	EventIDs          []int64
 	OnlyActive        bool
 	ExcludeSuperseded bool
-	AfterID           int64
-	Limit             int
+	// Unfinished, when set, keeps only events that still lack a READY metric
+	// of the calc version for one of the windows, including windows that
+	// have no metric row yet.
+	Unfinished *UnfinishedMetricFilter
+	AfterID    int64
+	Limit      int
+}
+
+type UnfinishedMetricFilter struct {
+	Windows     []int
+	CalcVersion string
+	QuoteSource string
 }
 
 func (*RecommendationEventDML) Create(ctx context.Context, db *gorm.DB, model *db_model.RecommendationEvent) error {
@@ -133,6 +143,23 @@ func (*RecommendationEventDML) QueryForEvaluation(ctx context.Context, db *gorm.
 		tx = tx.Where("status = ?", "ACTIVE")
 	} else if filter.ExcludeSuperseded {
 		tx = tx.Where("status <> ?", "SUPERSEDED")
+	}
+	if unfinished := filter.Unfinished; unfinished != nil {
+		windows := make([]int, 0, len(unfinished.Windows))
+		seen := make(map[int]struct{}, len(unfinished.Windows))
+		for _, window := range unfinished.Windows {
+			if _, duplicated := seen[window]; !duplicated {
+				seen[window] = struct{}{}
+				windows = append(windows, window)
+			}
+		}
+		if len(windows) == 0 || unfinished.CalcVersion == "" || unfinished.QuoteSource == "" {
+			return nil, errors.New("unfinished evaluation filter requires windows, calc version and quote source")
+		}
+		tx = tx.Where(`(SELECT COUNT(*) FROM recommendation_event_window_metrics AS m
+			WHERE m.recommendation_event_id = recommendation_events.id AND m.quote_source = ?
+			AND m.window_days IN ? AND m.status = ? AND m.calc_version = ?) < ?`,
+			unfinished.QuoteSource, windows, "READY", unfinished.CalcVersion, len(windows))
 	}
 	if filter.AfterID > 0 {
 		tx = tx.Where("id > ?", filter.AfterID)
