@@ -1,0 +1,449 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"finance-sys/internal/config"
+	"finance-sys/internal/dal"
+	"finance-sys/internal/domain/db_model"
+	"finance-sys/internal/ntfy"
+	"finance-sys/internal/stats"
+
+	"gorm.io/gorm"
+)
+
+const (
+	NotificationKindConsensus  = "CONSENSUS"
+	NotificationKindTopBlogger = "TOP_BLOGGER"
+
+	notificationChannelNtfy = "NTFY"
+	// ntfy turns message bodies over 4096 bytes into attachments.
+	maxNotificationBodyBytes = 3800
+	// A pushed recommendation never repeats; the lookup only needs to reach
+	// past the recommendation lookback.
+	topBloggerDeliveryMemory = 90 * 24 * time.Hour
+)
+
+type NotificationPublisher interface {
+	Publish(ctx context.Context, baseURL string, timeout time.Duration, message ntfy.Message) (string, error)
+}
+
+type notificationStats interface {
+	BloggerRankings(context.Context, stats.Filter) (*stats.BloggerRankingResponse, error)
+	ConsensusCandidates(context.Context, time.Time, time.Time, int) ([]stats.ConsensusCandidate, error)
+	RecentRecommendations(context.Context, []int64, time.Time, string) ([]stats.RecentRecommendation, error)
+}
+
+// NotificationService pushes the multi-blogger consensus digest and the new
+// recommendations of the best recent bloggers to ntfy as separate messages.
+// The delivery ledger makes every item go out once.
+type NotificationService struct {
+	db        *gorm.DB
+	runtime   *config.Runtime
+	stats     notificationStats
+	publisher NotificationPublisher
+	logger    *slog.Logger
+	now       func() time.Time
+}
+
+func NewNotificationService(db *gorm.DB, runtime *config.Runtime, statsService notificationStats, publisher NotificationPublisher, logger *slog.Logger) *NotificationService {
+	return &NotificationService{db: db, runtime: runtime, stats: statsService, publisher: publisher, logger: logger, now: time.Now}
+}
+
+// NotificationTaskInput is the scheduled task input; manual runs skip the
+// daily schedule checks.
+type NotificationTaskInput struct {
+	Manual bool `json:"manual,omitempty"`
+}
+
+type NotificationItem struct {
+	Symbol                string `json:"symbol"`
+	SecurityName          string `json:"security_name"`
+	BloggerID             int64  `json:"blogger_id,omitempty"`
+	BloggerName           string `json:"blogger_name,omitempty"`
+	RecommendationEventID int64  `json:"recommendation_event_id,omitempty"`
+	RecommendDate         string `json:"recommend_date,omitempty"`
+	BloggerCount          int    `json:"blogger_count,omitempty"`
+	itemKey               string
+}
+
+type NotificationBlogger struct {
+	Rank           int      `json:"rank"`
+	BloggerID      int64    `json:"blogger_id"`
+	BloggerName    string   `json:"blogger_name"`
+	EvaluatedCount int      `json:"evaluated_count"`
+	WinCount       int      `json:"win_count"`
+	WinRate        float64  `json:"win_rate"`
+	BeatRate       *float64 `json:"beat_rate"`
+	NewCount       int      `json:"new_count"`
+}
+
+// NotificationResult is the run output; Items lists only what the message
+// carried. TruncatedCount items were new but did not fit and stay pending.
+type NotificationResult struct {
+	Kind           string                `json:"kind"`
+	DryRun         bool                  `json:"dry_run"`
+	Sent           bool                  `json:"sent"`
+	MessageID      string                `json:"message_id,omitempty"`
+	SkipReason     string                `json:"skip_reason,omitempty"`
+	Title          string                `json:"title,omitempty"`
+	Body           string                `json:"body,omitempty"`
+	Items          []NotificationItem    `json:"items"`
+	TruncatedCount int                   `json:"truncated_count"`
+	Bloggers       []NotificationBlogger `json:"bloggers,omitempty"`
+	message        ntfy.Message
+}
+
+// Run builds the digest of one kind and, unless dryRun, publishes it and
+// records the delivered items. Nothing new means no message.
+func (s *NotificationService) Run(ctx context.Context, kind string, dryRun bool) (*NotificationResult, error) {
+	cfg := s.runtime.Config()
+	if cfg == nil {
+		return nil, fmt.Errorf("config runtime unavailable")
+	}
+	location, err := time.LoadLocation(cfg.Meta.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("load notification timezone %q: %w", cfg.Meta.Timezone, err)
+	}
+	now := s.now().In(location)
+	var result *NotificationResult
+	switch kind {
+	case NotificationKindConsensus:
+		result, err = s.consensusDigest(ctx, cfg, now)
+	case NotificationKindTopBlogger:
+		result, err = s.topBloggerDigest(ctx, cfg, now)
+	default:
+		return nil, fmt.Errorf("unsupported notification kind %q", kind)
+	}
+	if err != nil {
+		return nil, err
+	}
+	result.Kind, result.DryRun = kind, dryRun
+	if dryRun || len(result.Items) == 0 {
+		return result, nil
+	}
+	ntfyConfig := cfg.Notifications.Ntfy
+	if !ntfyConfig.Enabled {
+		return nil, fmt.Errorf("notifications.ntfy is disabled")
+	}
+	messageID, err := s.publisher.Publish(ctx, ntfyConfig.BaseURL, time.Duration(ntfyConfig.RequestTimeoutMS)*time.Millisecond, result.message)
+	if err != nil {
+		return nil, err
+	}
+	result.Sent, result.MessageID = true, messageID
+	runID, _ := ScheduledTaskRunIDFromContext(ctx)
+	sentAt := s.now().UTC()
+	deliveries := make([]db_model.NotificationDelivery, 0, len(result.Items))
+	for _, item := range result.Items {
+		deliveries = append(deliveries, db_model.NotificationDelivery{
+			ScheduledTaskRunID:    runID,
+			Channel:               notificationChannelNtfy,
+			Kind:                  kind,
+			ItemKey:               item.itemKey,
+			Symbol:                item.Symbol,
+			BloggerID:             item.BloggerID,
+			RecommendationEventID: item.RecommendationEventID,
+			BloggerCount:          int32(item.BloggerCount),
+			MessageID:             messageID,
+			CreatedAt:             sentAt,
+		})
+	}
+	if err := dal.NotificationDeliveries.CreateBatch(context.WithoutCancel(ctx), s.db, deliveries); err != nil {
+		// The message is out; without the ledger rows these items repeat next run.
+		return nil, fmt.Errorf("ntfy message %s sent but its delivery ledger failed: %w", messageID, err)
+	}
+	return result, nil
+}
+
+func (s *NotificationService) consensusDigest(ctx context.Context, cfg *config.Config, now time.Time) (*NotificationResult, error) {
+	consensus := cfg.Notifications.Consensus
+	if !consensus.Enabled {
+		return nil, fmt.Errorf("notifications.consensus is disabled")
+	}
+	today := calendarDate(now)
+	candidates, err := s.stats.ConsensusCandidates(ctx, today.AddDate(0, 0, -(consensus.LookbackDays-1)), today, consensus.MinBloggers)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		keys = append(keys, candidate.TSCode)
+	}
+	delivered, err := dal.NotificationDeliveries.QueryDeliveredSince(ctx, s.db, NotificationKindConsensus, keys, now.Add(-time.Duration(consensus.CooldownDays)*24*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	result := &NotificationResult{Items: []NotificationItem{}}
+	var pending []stats.ConsensusCandidate
+	for _, candidate := range candidates {
+		if _, ok := delivered[candidate.TSCode]; !ok {
+			pending = append(pending, candidate)
+		}
+	}
+	if len(pending) == 0 {
+		result.SkipReason = "NOTHING_NEW"
+		return result, nil
+	}
+	body := newMessageBody(fmt.Sprintf("近 %d 天有 %d 只标的新获 %d 位以上博主同时看多：", consensus.LookbackDays, len(pending), consensus.MinBloggers))
+	for index, candidate := range pending {
+		line := fmt.Sprintf("%d. %s · %d 位：%s", len(result.Items)+1, securityLabel(candidate.SecurityName, candidate.TSCode, candidate.AssetType), candidate.BloggerCount, joinNames(candidate.BloggerNames, 3))
+		if len(result.Items) >= consensus.MaxItems || !body.add(line) {
+			result.TruncatedCount = len(pending) - index
+			break
+		}
+		result.Items = append(result.Items, NotificationItem{
+			Symbol: candidate.TSCode, SecurityName: candidate.SecurityName, BloggerCount: candidate.BloggerCount,
+			RecommendDate: candidate.LatestRecommendDate.Format(time.DateOnly), itemKey: candidate.TSCode,
+		})
+	}
+	if result.TruncatedCount > 0 {
+		body.footer(fmt.Sprintf("…另有 %d 只，下次推送或在系统中查看", result.TruncatedCount))
+	}
+	result.Title = fmt.Sprintf("多人共识 · %d月%d日", now.Month(), now.Day())
+	result.Body = body.String()
+	result.message = s.message(cfg, result.Title, result.Body, []string{"busts_in_silhouette"}, "/securities", nil)
+	return result, nil
+}
+
+func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.Config, now time.Time) (*NotificationResult, error) {
+	top := cfg.Notifications.TopBloggers
+	if !top.Enabled {
+		return nil, fmt.Errorf("notifications.top_bloggers is disabled")
+	}
+	today := calendarDate(now)
+	rankingFrom := today.AddDate(0, 0, -top.RankingLookbackDays)
+	ranking, err := s.stats.BloggerRankings(ctx, stats.Filter{
+		WindowDays: top.WindowDays, DateFrom: &rankingFrom, DateTo: &today, Direction: "LONG",
+		MinSampleCount: top.MinSampleCount, Sort: "win_rate", Limit: top.TopN,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := &NotificationResult{Items: []NotificationItem{}}
+	if len(ranking.Items) == 0 {
+		result.SkipReason = "NO_QUALIFIED_BLOGGER"
+		return result, nil
+	}
+	bloggerIDs := make([]int64, 0, len(ranking.Items))
+	for _, item := range ranking.Items {
+		bloggerIDs = append(bloggerIDs, item.BloggerID)
+	}
+	recommendations, err := s.stats.RecentRecommendations(ctx, bloggerIDs, today.AddDate(0, 0, -(top.RecommendationLookbackDays-1)), "LONG")
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(recommendations))
+	for _, recommendation := range recommendations {
+		keys = append(keys, recommendation.DedupeKey)
+	}
+	delivered, err := dal.NotificationDeliveries.QueryDeliveredSince(ctx, s.db, NotificationKindTopBlogger, keys, now.Add(-topBloggerDeliveryMemory))
+	if err != nil {
+		return nil, err
+	}
+	pendingByBlogger := make(map[int64][]stats.RecentRecommendation, len(bloggerIDs))
+	pendingCount := 0
+	for _, recommendation := range recommendations {
+		if _, ok := delivered[recommendation.DedupeKey]; ok {
+			continue
+		}
+		pendingByBlogger[recommendation.BloggerID] = append(pendingByBlogger[recommendation.BloggerID], recommendation)
+		pendingCount++
+	}
+	for _, item := range ranking.Items {
+		blogger := NotificationBlogger{
+			Rank: item.Rank, BloggerID: item.BloggerID, BloggerName: item.BloggerName,
+			EvaluatedCount: item.EvaluatedCount, WinCount: item.WinCount, WinRate: item.WinRate,
+			NewCount: len(pendingByBlogger[item.BloggerID]),
+		}
+		if item.ExcessSampleCount > 0 {
+			beatRate := item.BeatRate
+			blogger.BeatRate = &beatRate
+		}
+		result.Bloggers = append(result.Bloggers, blogger)
+	}
+	if pendingCount == 0 {
+		result.SkipReason = "NOTHING_NEW"
+		return result, nil
+	}
+	body := newMessageBody(fmt.Sprintf("近 %d 天推荐的 %d 日胜率前 %d 位（至少 %d 条已评估样本）：", top.RankingLookbackDays, top.WindowDays, top.TopN, top.MinSampleCount))
+	full := false
+	for _, blogger := range result.Bloggers {
+		header := fmt.Sprintf("%d. %s · 胜率 %s（%d/%d）", blogger.Rank, blogger.BloggerName, percentText(blogger.WinRate), blogger.WinCount, blogger.EvaluatedCount)
+		if blogger.BeatRate != nil {
+			header += " · 跑赢基准 " + percentText(*blogger.BeatRate)
+		}
+		pending := pendingByBlogger[blogger.BloggerID]
+		if full || !body.add(header) {
+			full = true
+			result.TruncatedCount += len(pending)
+			continue
+		}
+		if len(pending) == 0 {
+			body.add("  · 暂无新推荐")
+			continue
+		}
+		for index, recommendation := range pending {
+			line := fmt.Sprintf("  · %s %s", recommendation.RecommendDate.Format("01-02"), securityLabel(recommendation.SecurityName, recommendation.TSCode, recommendation.AssetType))
+			if thesis := strings.TrimSpace(recommendation.Thesis); thesis != "" {
+				line += "：" + truncateRunes(thesis, 18)
+			}
+			if full || len(result.Items) >= top.MaxItems || !body.add(line) {
+				full = true
+				result.TruncatedCount += len(pending) - index
+				break
+			}
+			result.Items = append(result.Items, NotificationItem{
+				Symbol: recommendation.TSCode, SecurityName: recommendation.SecurityName,
+				BloggerID: blogger.BloggerID, BloggerName: blogger.BloggerName,
+				RecommendationEventID: recommendation.RecommendationEventID,
+				RecommendDate:         recommendation.RecommendDate.Format(time.DateOnly),
+				itemKey:               recommendation.DedupeKey,
+			})
+		}
+	}
+	if result.TruncatedCount > 0 {
+		body.footer(fmt.Sprintf("…另有 %d 条，下次推送或在系统中查看", result.TruncatedCount))
+	}
+	result.Title = fmt.Sprintf("高胜率博主新推荐 · %d月%d日", now.Month(), now.Day())
+	result.Body = body.String()
+	var actions []ntfy.Action
+	for _, blogger := range result.Bloggers {
+		if len(actions) == 3 {
+			break
+		}
+		actions = append(actions, ntfy.Action{Action: "view", Label: truncateRunes(blogger.BloggerName, 10), URL: fmt.Sprintf("/bloggers/%d", blogger.BloggerID)})
+	}
+	result.message = s.message(cfg, result.Title, result.Body, []string{"trophy"}, "/", actions)
+	return result, nil
+}
+
+// message resolves console-relative links against link_base_url; without it
+// the message carries no links at all.
+func (s *NotificationService) message(cfg *config.Config, title string, body string, tags []string, clickPath string, actions []ntfy.Action) ntfy.Message {
+	ntfyConfig := cfg.Notifications.Ntfy
+	message := ntfy.Message{Topic: ntfyConfig.Topic, Title: title, Message: body, Tags: tags, Priority: ntfyConfig.Priority}
+	base := strings.TrimRight(strings.TrimSpace(ntfyConfig.LinkBaseURL), "/")
+	if base == "" {
+		return message
+	}
+	message.Click = base + clickPath
+	for _, action := range actions {
+		action.URL = base + action.URL
+		message.Actions = append(message.Actions, action)
+	}
+	return message
+}
+
+// messageBody keeps the body under the ntfy size limit with room for the
+// truncation footer.
+type messageBody struct {
+	lines []string
+	size  int
+}
+
+const footerReserveBytes = 160
+
+func newMessageBody(header string) *messageBody {
+	return &messageBody{lines: []string{header}, size: len(header)}
+}
+
+func (b *messageBody) add(line string) bool {
+	if b.size+1+len(line) > maxNotificationBodyBytes-footerReserveBytes {
+		return false
+	}
+	b.lines = append(b.lines, line)
+	b.size += 1 + len(line)
+	return true
+}
+
+func (b *messageBody) footer(line string) {
+	b.lines = append(b.lines, line)
+	b.size += 1 + len(line)
+}
+
+func (b *messageBody) String() string {
+	return strings.Join(b.lines, "\n")
+}
+
+func securityLabel(name string, tsCode string, assetType string) string {
+	label := tsCode
+	if name != "" {
+		label = name + " " + tsCode
+	}
+	if strings.EqualFold(assetType, "SECTOR") {
+		label += "（板块）"
+	}
+	return label
+}
+
+func joinNames(names []string, limit int) string {
+	if len(names) <= limit {
+		return strings.Join(names, "、")
+	}
+	return strings.Join(names[:limit], "、") + " 等"
+}
+
+func truncateRunes(value string, limit int) string {
+	if utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	return string([]rune(value)[:limit]) + "…"
+}
+
+func percentText(value float64) string {
+	return fmt.Sprintf("%.0f%%", value*100)
+}
+
+// calendarDate is the local calendar day at UTC midnight, the form DATE
+// columns are compared in.
+func calendarDate(at time.Time) time.Time {
+	year, month, day := at.Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
+func consensusNotificationSkipReason(run *db_model.ScheduledTaskRun, cfg *config.Config, now time.Time) (string, error) {
+	return notificationScheduledRunSkipReason("CONSENSUS", cfg.Notifications.Consensus.Enabled, cfg.Scheduler.ConsensusNotification, run, cfg, now)
+}
+
+func topBloggerNotificationSkipReason(run *db_model.ScheduledTaskRun, cfg *config.Config, now time.Time) (string, error) {
+	return notificationScheduledRunSkipReason("TOP_BLOGGER", cfg.Notifications.TopBloggers.Enabled, cfg.Scheduler.TopBloggerNotification, run, cfg, now)
+}
+
+// notificationScheduledRunSkipReason allows a same-day catch-up after a
+// restart, but never a second attempt of a crashed run (it may already have
+// published) and never a run left over from an earlier day.
+func notificationScheduledRunSkipReason(prefix string, enabled bool, schedule config.DailyTaskScheduleConfig, run *db_model.ScheduledTaskRun, cfg *config.Config, now time.Time) (string, error) {
+	if !cfg.Notifications.Ntfy.Enabled || !enabled {
+		return prefix + "_NOTIFICATION_DISABLED", nil
+	}
+	var input NotificationTaskInput
+	if len(run.InputJSON) > 0 {
+		if err := json.Unmarshal(run.InputJSON, &input); err != nil {
+			return "", fmt.Errorf("decode %s notification task input: %w", strings.ToLower(prefix), err)
+		}
+	}
+	if run.AttemptCount > 1 {
+		return prefix + "_NOTIFICATION_ATTEMPT_ALREADY_STARTED", nil
+	}
+	if input.Manual {
+		return "", nil
+	}
+	if !cfg.Scheduler.Enabled || !schedule.Enabled {
+		return prefix + "_NOTIFICATION_SCHEDULE_DISABLED", nil
+	}
+	location, err := time.LoadLocation(cfg.Meta.Timezone)
+	if err != nil {
+		return "", fmt.Errorf("load notification scheduler timezone %q: %w", cfg.Meta.Timezone, err)
+	}
+	scheduledAt := dailyScheduledAt(now.In(location), schedule.Hour, schedule.Minute)
+	if run.TaskKey != scheduledAt.Format(time.DateOnly) || !run.ScheduledAt.Equal(scheduledAt) {
+		return "OBSOLETE_" + prefix + "_NOTIFICATION_SCHEDULE", nil
+	}
+	return "", nil
+}

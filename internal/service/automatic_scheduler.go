@@ -22,6 +22,7 @@ type AutomaticScheduler struct {
 	marketData        *MarketDataService
 	evaluation        *RecommendationEvaluationService
 	externalDocuments *ExternalDocumentIngestionService
+	notifications     *NotificationService
 	trading           *tradingservice.Service
 	runtime           *config.Runtime
 	logger            *slog.Logger
@@ -34,6 +35,7 @@ func NewAutomaticScheduler(
 	marketData *MarketDataService,
 	evaluation *RecommendationEvaluationService,
 	externalDocuments *ExternalDocumentIngestionService,
+	notifications *NotificationService,
 	trading *tradingservice.Service,
 	runtime *config.Runtime,
 	logger *slog.Logger,
@@ -47,6 +49,7 @@ func NewAutomaticScheduler(
 		marketData:        marketData,
 		evaluation:        evaluation,
 		externalDocuments: externalDocuments,
+		notifications:     notifications,
 		trading:           trading,
 		runtime:           runtime,
 		logger:            logger,
@@ -77,6 +80,12 @@ func NewAutomaticScheduler(
 	if err := tasks.RegisterHandler(domain.ScheduledTaskTypeSecurityMasterRefresh, scheduler.handleSecurityMasterRefresh); err != nil {
 		return nil, err
 	}
+	if err := tasks.RegisterHandler(domain.ScheduledTaskTypeConsensusNotification, scheduler.notificationHandler(NotificationKindConsensus)); err != nil {
+		return nil, err
+	}
+	if err := tasks.RegisterHandler(domain.ScheduledTaskTypeTopBloggerNotification, scheduler.notificationHandler(NotificationKindTopBlogger)); err != nil {
+		return nil, err
+	}
 	if err := tasks.RegisterHandler(domain.ScheduledTaskTypeTradingPreopenDecision, scheduler.handleTradingDecision); err != nil {
 		return nil, err
 	}
@@ -103,7 +112,7 @@ func (s *AutomaticScheduler) Run(ctx context.Context) {
 		return
 	}
 	var lanes sync.WaitGroup
-	for _, lane := range []string{"enqueue", "general", "trading", "xueqiu", "ths", "eastmoney"} {
+	for _, lane := range []string{"enqueue", "general", "trading", "xueqiu", "ths", "eastmoney", "notify"} {
 		lanes.Add(1)
 		go func(lane string) { defer lanes.Done(); s.runLane(ctx, lane) }(lane)
 	}
@@ -145,6 +154,10 @@ func (s *AutomaticScheduler) runLane(ctx context.Context, lane string) {
 				}
 				if lane == "eastmoney" {
 					types = []domain.ScheduledTaskType{domain.ScheduledTaskTypeEastmoneyDocuments}
+				}
+				// The morning digests must not queue behind a long OpenList run.
+				if lane == "notify" {
+					types = []domain.ScheduledTaskType{domain.ScheduledTaskTypeConsensusNotification, domain.ScheduledTaskTypeTopBloggerNotification}
 				}
 				for n := 0; n < maxScheduledTasksPerTick; n++ {
 					var claimed bool
@@ -307,6 +320,26 @@ func (s *AutomaticScheduler) enqueueDueTasks(ctx context.Context, cfg *config.Co
 				WireDeskIngestionRequest{},
 			); err != nil {
 				return fmt.Errorf("enqueue Eastmoney document ingestion task: %w", err)
+			}
+		}
+	}
+
+	// Digests catch up later the same day after a restart; the delivery ledger
+	// keeps a late run from repeating anything.
+	for _, notification := range []struct {
+		taskType domain.ScheduledTaskType
+		schedule config.DailyTaskScheduleConfig
+	}{
+		{domain.ScheduledTaskTypeConsensusNotification, cfg.Scheduler.ConsensusNotification},
+		{domain.ScheduledTaskTypeTopBloggerNotification, cfg.Scheduler.TopBloggerNotification},
+	} {
+		if !notification.schedule.Enabled {
+			continue
+		}
+		scheduledAt := dailyScheduledAt(now, notification.schedule.Hour, notification.schedule.Minute)
+		if !now.Before(scheduledAt) {
+			if _, _, err := s.tasks.Enqueue(ctx, notification.taskType, scheduledAt.Format(time.DateOnly), scheduledAt, NotificationTaskInput{}); err != nil {
+				return fmt.Errorf("enqueue %s task: %w", notification.taskType, err)
 			}
 		}
 	}
@@ -483,6 +516,39 @@ func (s *AutomaticScheduler) enqueueManualWireDeskRun(ctx context.Context, desc 
 	now := s.now()
 	key := "manual-" + now.UTC().Format("20060102T150405.000000000Z")
 	_, run, err := s.tasks.Enqueue(ctx, taskType, key, now, request)
+	return run, err
+}
+
+func (s *AutomaticScheduler) notificationHandler(kind string) ScheduledTaskHandler {
+	return func(ctx context.Context, _ json.RawMessage) (any, error) {
+		if s.notifications == nil {
+			return nil, fmt.Errorf("notification service is unavailable")
+		}
+		return s.notifications.Run(ctx, kind, false)
+	}
+}
+
+// PreviewNotification builds a digest without publishing or recording it.
+func (s *AutomaticScheduler) PreviewNotification(ctx context.Context, kind string) (*NotificationResult, error) {
+	if s.notifications == nil {
+		return nil, fmt.Errorf("notification service is unavailable")
+	}
+	return s.notifications.Run(ctx, kind, true)
+}
+
+// EnqueueManualNotificationRun queues an out-of-schedule digest for the
+// notify lane (admin API); it never publishes inline in the HTTP request.
+func (s *AutomaticScheduler) EnqueueManualNotificationRun(ctx context.Context, kind string) (*db_model.ScheduledTaskRun, error) {
+	taskType := domain.ScheduledTaskTypeConsensusNotification
+	switch kind {
+	case NotificationKindConsensus:
+	case NotificationKindTopBlogger:
+		taskType = domain.ScheduledTaskTypeTopBloggerNotification
+	default:
+		return nil, fmt.Errorf("unsupported notification kind %q", kind)
+	}
+	now := s.now()
+	_, run, err := s.tasks.Enqueue(ctx, taskType, "manual-"+now.UTC().Format("20060102T150405.000000000Z"), now, NotificationTaskInput{Manual: true})
 	return run, err
 }
 

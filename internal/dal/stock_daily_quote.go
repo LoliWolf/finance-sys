@@ -71,6 +71,26 @@ func (*StockDailyQuoteDML) QueryByTSCodeRange(ctx context.Context, db *gorm.DB, 
 	return models, nil
 }
 
+// QueryPriceBarsByTSCodeRange returns only the daily OHLC and ex-rights
+// reference close in trade-date order. Evaluation loads whole histories, so it
+// must not carry the raw Tushare payload of every row.
+func (*StockDailyQuoteDML) QueryPriceBarsByTSCodeRange(ctx context.Context, db *gorm.DB, tsCode string, source string, dateFrom time.Time, dateTo time.Time) ([]db_model.StockDailyQuote, error) {
+	var models []db_model.StockDailyQuote
+	tx := db.WithContext(ctx).
+		Select("ts_code", "trade_date", "open_price", "high_price", "low_price", "close_price", "pre_close_price").
+		Where("ts_code = ?", tsCode).
+		Where("source = ?", source).
+		Where("trade_date >= ?", dateFrom).
+		Order("trade_date ASC")
+	if !dateTo.IsZero() {
+		tx = tx.Where("trade_date <= ?", dateTo)
+	}
+	if err := tx.Find(&models).Error; err != nil {
+		return nil, err
+	}
+	return models, nil
+}
+
 func (*StockDailyQuoteDML) QueryTradingDates(ctx context.Context, db *gorm.DB, source string, dateFrom time.Time, dateTo time.Time) ([]time.Time, error) {
 	var dates []time.Time
 	tx := db.WithContext(ctx).

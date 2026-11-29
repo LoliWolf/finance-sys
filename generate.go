@@ -89,6 +89,8 @@ func main() {
 			return "recommendation_event_window_metric"
 		case "scheduled_task_runs":
 			return "scheduled_task_run"
+		case "notification_deliveries":
+			return "notification_delivery"
 		case "external_document_ingestions":
 			return "external_document_ingestion"
 		case "trading_agent_runs":
@@ -215,6 +217,7 @@ func main() {
 			gen.FieldType("entry_price", "*float64"),
 			gen.FieldType("exit_date", "*time.Time"),
 			gen.FieldType("exit_close_price", "*float64"),
+			gen.FieldType("adjustment_factor", "*float64"),
 			gen.FieldType("raw_return_ratio", "*float64"),
 			gen.FieldType("direction_return_ratio", "*float64"),
 			gen.FieldType("max_favorable_return_ratio", "*float64"),
@@ -223,6 +226,9 @@ func main() {
 			gen.FieldType("win_flag", "*bool"),
 			gen.FieldType("best_trade_date", "*time.Time"),
 			gen.FieldType("worst_trade_date", "*time.Time"),
+			gen.FieldRename("benchmark_ts_code", "BenchmarkTSCode"),
+			gen.FieldType("benchmark_return_ratio", "*float64"),
+			gen.FieldType("excess_return_ratio", "*float64"),
 		),
 		g.GenerateModelAs("scheduled_task_runs", "ScheduledTaskRun",
 			gen.FieldType("task_type", "uint16"),
@@ -233,6 +239,7 @@ func main() {
 			gen.FieldType("started_at", "*time.Time"),
 			gen.FieldType("finished_at", "*time.Time"),
 		),
+		g.GenerateModelAs("notification_deliveries", "NotificationDelivery"),
 		g.GenerateModelAs("external_document_ingestions", "ExternalDocumentIngestion",
 			gen.FieldRename("source_path_hash", "SourcePathHash"),
 			gen.FieldRename("content_sha256", "ContentSHA256"),

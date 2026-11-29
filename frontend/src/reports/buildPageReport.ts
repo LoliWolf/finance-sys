@@ -1,6 +1,6 @@
 import type { PageExportSnapshot, PrintablePageReport, ReportSection } from './types'
-import type { ArticleWinStats, BloggerWindowSummary, RecommendationPerformanceList } from '../api/types'
-import { assetTypeLabel, marketLabel, formatDate, formatNumber, formatPercent, formatCurrency } from '../utils/format'
+import type { ArticleWinStats, BenchmarkStats, BloggerWindowSummary, RecommendationPerformanceList, WinRateInterval } from '../api/types'
+import { assetTypeLabel, marketLabel, formatDate, formatInterval, formatNumber, formatPercent, formatCurrency, rankingSortLabels } from '../utils/format'
 
 const statusLabels: Record<string,string> = { READY:'已有结果', PENDING:'未到期', INCOMPLETE:'行情不全', NO_SECURITY:'未识别', FAILED:'失败', UNSUPPORTED:'暂不支持', PLANNED:'分析完成', PARSED:'已解析', INGESTED:'已入库', ANALYZING:'分析中', INVALID:'无有效推荐', EMPTY:'无推荐', NEEDS_EVALUATION:'待补算', PARTIAL:'部分可用', QUEUED:'排队中', RUNNING:'运行中', SUCCEEDED:'成功', OPEN:'持有中', CLOSED:'已平仓', EXIT_PENDING:'待退出', BUY:'买入', SELL:'卖出', FILLED:'已成交', PARTIALLY_FILLED:'部分成交', REJECTED:'已拒绝', CANCELED:'已撤单' }
 const state = (v: string | null | undefined) => v ? statusLabels[v] || v : '—'
@@ -16,17 +16,21 @@ const requireData = <T>(v:T|null|undefined):T => { if(v==null) throw new Error('
 function table(title:string,columns:string[],rows:string[][],description?:string):ReportSection { return {title,columns,rows,description} }
 const articleRate = (i:ArticleWinStats) => pct(i.article_win_rate,i.evaluated_article_count)
 const articleCounts = (i:ArticleWinStats) => `${num(i.article_win_count)} 胜 / ${num(i.evaluated_article_count)} 可评估 / ${num(i.article_count)} 篇`
+const interval = (i:WinRateInterval) => formatInterval(i.win_rate_lower,i.win_rate_upper)
+const beat = (i:BenchmarkStats) => i.excess_sample_count ? `${pct(i.beat_rate)}\n${formatInterval(i.beat_rate_lower,i.beat_rate_upper)}` : '—'
+const excess = (i:BenchmarkStats) => pct(i.avg_excess_return_ratio,i.excess_sample_count)
+const benchmarkMethod = '收益按交易所除权参考价复权，分红送转不计为亏损；“跑赢基准”和“超额”对比同一入场至退出区间的基准收益，基准行情不完整的样本不计入。区间为 95% 置信区间，样本越少越宽。'
 const articleMethod = '文章胜率按“博主 × 来源文章”统计：同一篇文章内盈利推荐多于亏损推荐记为胜；方向收益为 0 不计盈亏，盈亏持平不算胜但计入分母，没有可评估推荐的文章不进入分母。'
 function summaryRows(items:BloggerWindowSummary[]) {
-  return items.map(i=>[`${i.window_days} 交易日`,`${i.evaluated_count} / ${i.sample_count}`,pct(i.win_rate,i.evaluated_count),`${articleRate(i)}\n${articleCounts(i)}`,pct(i.avg_return_ratio,i.evaluated_count),pct(i.median_return_ratio,i.evaluated_count),pct(i.best_return_ratio,i.evaluated_count)+' / '+pct(i.worst_return_ratio,i.evaluated_count),pct(i.avg_max_drawdown_ratio,i.evaluated_count),`${i.pending_count} / ${i.incomplete_count}`])
+  return items.map(i=>[`${i.window_days} 交易日`,`${i.evaluated_count} / ${i.sample_count}`,pct(i.win_rate,i.evaluated_count),`${articleRate(i)}\n${articleCounts(i)}`,pct(i.avg_return_ratio,i.evaluated_count),pct(i.median_return_ratio,i.evaluated_count),pct(i.best_return_ratio,i.evaluated_count)+' / '+pct(i.worst_return_ratio,i.evaluated_count),pct(i.avg_max_drawdown_ratio,i.evaluated_count),`${i.pending_count} / ${i.incomplete_count}`,interval(i),beat(i),excess(i)])
 }
 function performanceSection(list:RecommendationPerformanceList):ReportSection {
   if((list.items || []).length !== list.total) throw new Error('推荐明细不完整，已停止导出')
-  return { ...table(`推荐明细 · ${list.total} 条`,['推荐日 / ID','博主 / 标的','方向 / 状态','入场 → 退出','方向收益','最大有利 / 不利','最大回撤','完整观点摘要'],(list.items||[]).map(i=>[`${formatDate(i.recommend_date)}\n#${i.recommendation_event_id}`,`${i.blogger_name}\n${i.security_name || i.symbol}\n${i.ts_code || i.symbol}`,`${direction(i.direction)}\n${state(i.status)}`,`${formatDate(i.entry_date)} @ ${num(i.entry_price)}\n${formatDate(i.exit_date)} @ ${num(i.exit_close_price)}`,pct(i.direction_return_ratio,i.status==='READY'?1:0),`${pct(i.max_favorable_return_ratio,i.status==='READY'?1:0)} / ${pct(i.max_adverse_return_ratio,i.status==='READY'?1:0)}`,pct(i.max_drawdown_ratio,i.status==='READY'?1:0),`${i.thesis || '未记录'}${i.reason_message?'\n评估说明：'+i.reason_message:''}`]),`${list.window_days} 个交易日窗口的全部匹配指标；复用该页面的指标事实口径，不与“推荐明细”页原始涨跌幅混用。`),widths:[10,17,9,14,8,11,8,23] }
+  return { ...table(`推荐明细 · ${list.total} 条`,['推荐日 / ID','博主 / 标的','方向 / 状态','入场 → 退出','方向收益','最大有利 / 不利','最大回撤','完整观点摘要'],(list.items||[]).map(i=>[`${formatDate(i.recommend_date)}\n#${i.recommendation_event_id}`,`${i.blogger_name}\n${i.security_name || i.symbol}\n${i.ts_code || i.symbol}`,`${direction(i.direction)}\n${state(i.status)}`,`${formatDate(i.entry_date)} @ ${num(i.entry_price)}\n${formatDate(i.exit_date)} @ ${num(i.exit_close_price)}`,`${pct(i.direction_return_ratio,i.status==='READY'?1:0)}${i.excess_return_ratio==null?'':`\n超额 ${pct(i.excess_return_ratio)}`}`,`${pct(i.max_favorable_return_ratio,i.status==='READY'?1:0)} / ${pct(i.max_adverse_return_ratio,i.status==='READY'?1:0)}`,pct(i.max_drawdown_ratio,i.status==='READY'?1:0),`${i.thesis || '未记录'}${i.reason_message?'\n评估说明：'+i.reason_message:''}`]),`${list.window_days} 个交易日窗口的全部匹配指标；复用该页面的指标事实口径，不与“推荐明细”页原始涨跌幅混用。`),widths:[10,17,9,14,8,11,8,23] }
 }
 function filterEntries(snapshot:PageExportSnapshot) {
   const labels:Record<string,string>={window_days:'观察窗口（交易日）',date_from:snapshot.kind==='documents'?'上传开始':'推荐开始',date_to:snapshot.kind==='documents'?'上传结束':'推荐结束',market:'市场',asset_type:'资产',direction:'方向',status:'状态',blogger_id:'博主 ID',blogger_name:'博主名称（全量匹配）',min_sample_count:'最少可评估样本',sort:'排序',search:'标的关键词（全量匹配）',selected_ts_code:'选中标的',query:'文档关键词',event_id:'推荐事件 ID',scope:'记录范围'}
-  return Object.entries(snapshot.filters||{}).map(([key,value])=>({label:labels[key]||key,value:key==='market'?marketLabel(value):key==='asset_type'?assetTypeLabel(value):key==='direction'?direction(value):key==='status'?state(value):key==='sort'?({win_rate:'推荐胜率',article_win_rate:'文章胜率',avg_return:'平均收益',sample_count:'可评估样本数',performance_score:'综合分'}[value]||value):value}))
+  return Object.entries(snapshot.filters||{}).map(([key,value])=>({label:labels[key]||key,value:key==='market'?marketLabel(value):key==='asset_type'?assetTypeLabel(value):key==='direction'?direction(value):key==='status'?state(value):key==='sort'?(rankingSortLabels[value]||value):value}))
 }
 
 export function buildPageReport(snapshot:PageExportSnapshot):PrintablePageReport {
@@ -34,6 +38,7 @@ export function buildPageReport(snapshot:PageExportSnapshot):PrintablePageReport
   const titles = {dashboard:'博主表现总览报告',blogger:'博主研究档案',recommendation:'单条推荐复盘报告',securities:'标的热度与表现报告',documents:'文档档案清单',workbench:'研究工作台运行报告',trading:'模拟交易账务报告'}
   const result:PrintablePageReport={title:titles[snapshot.kind],subtitle:'基于已有事实和确定性统计生成的本次独立报告。',generatedAt:beijingTime(snapshot.generated_at),meta:[],filters:filterEntries(snapshot),metrics:[],sections:[],statements:['本次导出只读取已保存数据，不执行模型分析、行情补采、指标重算或交易操作。','本报告整理研究事实与历史结果，不构成投资建议；历史表现不代表未来。']}
   if(snapshot.quote_source) result.meta.push(`行情来源 ${snapshot.quote_source}`)
+  if(snapshot.benchmark_ts_code) result.meta.push(`超额基准 ${snapshot.benchmark_ts_code}`)
   if(snapshot.kind!=='trading' && snapshot.kind!=='workbench') {
     result.meta.push(`本地行情截至 ${formatDate(snapshot.data_as_of)}`)
     result.statements.unshift('研究表现使用页面已有的方向收益与胜率口径；未到期、缺行情等不可评估样本不进入胜率分母，无有效样本显示“—”。方向收益不是账户实际收益。')
@@ -45,21 +50,21 @@ export function buildPageReport(snapshot:PageExportSnapshot):PrintablePageReport
       const byArticle=snapshot.filters?.sort==='article_win_rate'
       const keyword=snapshot.filters?.blogger_name||''
       result.subtitle=keyword?`${data.window_days} 交易日窗口 · 名字包含“${keyword}”的 ${data.items.length} 位达标博主，名次为当前筛选下的总排名。`:`${data.window_days} 交易日窗口 · 当前筛选下全部 ${data.items.length} 位达标博主，非仅页面前 100 位。`
-      result.metrics=[{label:'覆盖博主',value:num(o.total_bloggers),note:'最少样本门槛前'},{label:keyword?'匹配博主':'达标博主',value:num(data.items.length)},{label:'可评估推荐',value:num(o.evaluated_recommendations)},{label:'推荐胜率',value:pct(o.average_win_rate,o.evaluated_recommendations),note:'按单条推荐计'},{label:'文章胜率',value:articleRate(o),note:articleCounts(o)},{label:'平均方向收益',value:pct(o.average_return_ratio,o.evaluated_recommendations)}]
+      result.metrics=[{label:'覆盖博主',value:num(o.total_bloggers),note:'最少样本门槛前'},{label:keyword?'匹配博主':'达标博主',value:num(data.items.length)},{label:'可评估推荐',value:num(o.evaluated_recommendations)},{label:'推荐胜率',value:pct(o.average_win_rate,o.evaluated_recommendations),note:'按单条推荐计'},{label:'文章胜率',value:articleRate(o),note:articleCounts(o)},{label:'平均方向收益',value:pct(o.average_return_ratio,o.evaluated_recommendations)},{label:'跑赢基准',value:pct(o.beat_rate,o.excess_sample_count),note:`${num(o.excess_sample_count)} 条有基准的样本`},{label:'平均超额收益',value:excess(o)}]
       result.sections.push({title:'领先博主比较',chart:{type:'bar',title:`${keyword?'匹配博主':'当前排序'}前 10 位 · ${byArticle?'文章胜率':'推荐胜率'}`,percent:true,points:data.items.slice(0,10).map(i=>({label:i.blogger_name,value:byArticle?(i.evaluated_article_count?number(i.article_win_rate):null):(i.evaluated_count?number(i.win_rate):null)}))}})
-      result.sections.push(table(keyword?'匹配博主表现榜':'完整博主表现榜',['排名 / 博主','机构','综合分','可评估 / 总样本','推荐胜率','文章胜率 / 篇数','平均 / 中位收益','最佳 / 最差','平均回撤','未到期 / 缺口'],data.items.map(i=>[`${i.rank}. ${i.blogger_name}`,i.institution||'独立研究者',num(i.performance_score),`${i.evaluated_count} / ${i.sample_count}`,pct(i.win_rate,i.evaluated_count),`${articleRate(i)}\n${articleCounts(i)}`,`${pct(i.avg_return_ratio,i.evaluated_count)} / ${pct(i.median_return_ratio,i.evaluated_count)}`,`${pct(i.best_return_ratio,i.evaluated_count)} / ${pct(i.worst_return_ratio,i.evaluated_count)}`,pct(i.avg_max_drawdown_ratio,i.evaluated_count),`${i.pending_count} / ${i.incomplete_count}`]),`总览统计覆盖门槛前全部样本，榜单仅列达标博主${keyword?'中名字匹配的博主，名次为总排名':''}。总计 ${o.pending_recommendations} 条未到期，${o.incomplete_recommendations} 条不完整。`))
-      result.statements.splice(1,0,articleMethod)
+      result.sections.push(table(keyword?'匹配博主表现榜':'完整博主表现榜',['排名 / 博主','机构','综合分','可评估 / 总样本','推荐胜率','文章胜率 / 篇数','平均 / 中位收益','最佳 / 最差','平均回撤','未到期 / 缺口','胜率 95% 区间','跑赢基准 / 区间','平均超额'],data.items.map(i=>[`${i.rank}. ${i.blogger_name}`,i.institution||'独立研究者',num(i.performance_score),`${i.evaluated_count} / ${i.sample_count}`,pct(i.win_rate,i.evaluated_count),`${articleRate(i)}\n${articleCounts(i)}`,`${pct(i.avg_return_ratio,i.evaluated_count)} / ${pct(i.median_return_ratio,i.evaluated_count)}`,`${pct(i.best_return_ratio,i.evaluated_count)} / ${pct(i.worst_return_ratio,i.evaluated_count)}`,pct(i.avg_max_drawdown_ratio,i.evaluated_count),`${i.pending_count} / ${i.incomplete_count}`,interval(i),beat(i),excess(i)]),`总览统计覆盖门槛前全部样本，榜单仅列达标博主${keyword?'中名字匹配的博主，名次为总排名':''}。总计 ${o.pending_recommendations} 条未到期，${o.incomplete_recommendations} 条不完整。`))
+      result.statements.splice(1,0,articleMethod,benchmarkMethod)
       break
     }
     case 'blogger': {
       const data=requireData(snapshot.blogger), trend=requireData(snapshot.timeseries), list=requireData(snapshot.recommendations)
       result.title=`${data.blogger_name} · 博主研究档案`
-      result.subtitle=`${data.institution || '独立研究者'} · 四窗口对照、月度趋势与所选窗口全部推荐。`
-      result.sections.push(table('四窗口对照',['窗口','可评估 / 总样本','推荐胜率','文章胜率 / 篇数','平均收益','中位收益','最佳 / 最差','平均回撤','未到期 / 缺口'],summaryRows(data.windows)))
+      result.subtitle=`${data.institution || '独立研究者'} · 多窗口对照、月度趋势与所选窗口全部推荐。`
+      result.sections.push(table('多窗口对照',['窗口','可评估 / 总样本','推荐胜率','文章胜率 / 篇数','平均收益','中位收益','最佳 / 最差','平均回撤','未到期 / 缺口','胜率 95% 区间','跑赢基准 / 区间','平均超额'],summaryRows(data.windows)))
       result.sections.push({title:'月度表现趋势',chart:{type:'line',title:`${trend.window_days} 交易日窗口 · 月均方向收益`,percent:true,points:trend.items.map(i=>({label:i.period,value:i.evaluated_count?number(i.avg_return_ratio):null}))}})
       result.sections.push(table('月度指标',['月份','总样本','可评估','未到期','推荐胜率','文章胜率 / 篇数','平均方向收益'],trend.items.map(i=>[i.period,num(i.sample_count),num(i.evaluated_count),num(i.pending_count),pct(i.win_rate,i.evaluated_count),`${articleRate(i)}\n${articleCounts(i)}`,pct(i.avg_return_ratio,i.evaluated_count)])))
       result.sections.push(performanceSection(list))
-      result.statements.splice(1,0,articleMethod)
+      result.statements.splice(1,0,articleMethod,benchmarkMethod)
       break
     }
     case 'securities': {
@@ -67,7 +72,7 @@ export function buildPageReport(snapshot:PageExportSnapshot):PrintablePageReport
       result.subtitle=`${data.window_days} 交易日窗口 · 全部 ${data.items.length} 个达标标的；关键词在全量榜单匹配，不限页面前 100 条。`
       result.metrics=[{label:'达标标的',value:num(data.items.length)},{label:'观察窗口',value:`${data.window_days} 日`},{label:'选中标的',value:snapshot.selected_security?.security_name||'未选择'}]
       result.sections.push({title:'标的热度比较',chart:{type:'bar',title:'当前排序前 12 位 · 推荐次数',points:data.items.slice(0,12).map(i=>({label:i.security_name||i.ts_code,value:i.recommendation_count}))}})
-      result.sections.push(table('完整标的榜单',['排名 / 标的','代码 / 类别','推荐 / 博主数','可评估 / 未到期','胜率','平均收益','中位收益','最佳 / 最差'],data.items.map(i=>[`${i.rank}. ${i.security_name||i.symbol}`,`${i.ts_code}\n${assetTypeLabel(i.asset_type)} · ${marketLabel(i.market)}`,`${i.recommendation_count} / ${i.blogger_count}`,`${i.evaluated_count} / ${i.pending_count}`,pct(i.win_rate,i.evaluated_count),pct(i.avg_return_ratio,i.evaluated_count),pct(i.median_return_ratio,i.evaluated_count),`${pct(i.best_return_ratio,i.evaluated_count)} / ${pct(i.worst_return_ratio,i.evaluated_count)}`])))
+      result.sections.push(table('完整标的榜单',['排名 / 标的','代码 / 类别','推荐 / 博主数','可评估 / 未到期','胜率','平均收益','中位收益','最佳 / 最差','平均超额'],data.items.map(i=>[`${i.rank}. ${i.security_name||i.symbol}`,`${i.ts_code}\n${assetTypeLabel(i.asset_type)} · ${marketLabel(i.market)}`,`${i.recommendation_count} / ${i.blogger_count}`,`${i.evaluated_count} / ${i.pending_count}`,pct(i.win_rate,i.evaluated_count),pct(i.avg_return_ratio,i.evaluated_count),pct(i.median_return_ratio,i.evaluated_count),`${pct(i.best_return_ratio,i.evaluated_count)} / ${pct(i.worst_return_ratio,i.evaluated_count)}`,excess(i)])))
       if(snapshot.selected_security && snapshot.recommendations) result.sections.push(performanceSection(snapshot.recommendations))
       break
     }
@@ -78,8 +83,8 @@ export function buildPageReport(snapshot:PageExportSnapshot):PrintablePageReport
       result.subtitle=`${r.blogger_name} · ${formatDate(r.recommend_date)} · ${direction(r.direction)} · #${r.recommendation_event_id}`
       result.meta.push(`${prices.ts_code||r.symbol} · ${marketLabel(r.market)} · ${assetTypeLabel(r.asset_type)}`)
       result.sections.push({title:'原始观点',paragraphs:[r.thesis||'未记录观点',`博主：${r.blogger_name}；机构：${r.institution||'未标注'}；置信度：${pct(r.confidence)}；推荐状态：${state(r.recommendation_status)}`]})
-      result.sections.push({title:'推荐前后价格路径',description:'推荐前 5 个、推荐后至多 90 个行情点的收盘价路径；不对缺失行情补零。完整 OHLC 数据见后附表。',chart:{type:'line',title:'收盘价路径',points:prices.items.map(i=>({label:formatDate(i.trade_date),value:number(i.close_price)}))}})
-      result.sections.push(table('窗口指标',['窗口 / 来源','状态 / 说明','入场日期 / 价格','退出日期 / 价格','方向收益','最大有利 / 不利','最大回撤','胜负 / 行情覆盖'],metrics.map(m=>[`${m.window_days} 日\n${m.quote_source}`,`${state(m.status)}\n${m.reason_message||''}`,`${formatDate(m.entry_date)}\n${num(m.entry_price)}`,`${formatDate(m.exit_date)}\n${num(m.exit_close_price)}`,pct(m.direction_return_ratio,m.status==='READY'?1:0),`${pct(m.max_favorable_return_ratio,m.status==='READY'?1:0)} / ${pct(m.max_adverse_return_ratio,m.status==='READY'?1:0)}`,pct(m.max_drawdown_ratio,m.status==='READY'?1:0),`${m.status!=='READY'||m.win_flag==null?'—':m.win_flag?'胜':'负'}\n${m.actual_quote_count} / ${m.expected_quote_count}`])))
+      result.sections.push({title:'推荐前后价格路径',description:'推荐前 5 个、推荐后至多 90 个行情点的收盘价路径，以入场日为基准复权；不对缺失行情补零。完整 OHLC 数据见后附表。',chart:{type:'line',title:'收盘价路径',points:prices.items.map(i=>({label:formatDate(i.trade_date),value:number(i.close_price)}))}})
+      result.sections.push(table('窗口指标',['窗口 / 来源','状态 / 说明','入场日期 / 价格','退出日期 / 价格','方向收益','最大有利 / 不利','最大回撤','胜负 / 行情覆盖','同期基准 / 超额'],metrics.map(m=>[`${m.window_days} 日\n${m.quote_source}`,`${state(m.status)}\n${m.reason_message||''}`,`${formatDate(m.entry_date)}\n${num(m.entry_price)}`,`${formatDate(m.exit_date)}\n${num(m.exit_close_price)}`,pct(m.direction_return_ratio,m.status==='READY'?1:0),`${pct(m.max_favorable_return_ratio,m.status==='READY'?1:0)} / ${pct(m.max_adverse_return_ratio,m.status==='READY'?1:0)}`,pct(m.max_drawdown_ratio,m.status==='READY'?1:0),`${m.status!=='READY'||m.win_flag==null?'—':m.win_flag?'胜':'负'}\n${m.actual_quote_count} / ${m.expected_quote_count}`,`${pct(m.benchmark_return_ratio)} / ${pct(m.excess_return_ratio)}`])))
       result.sections.push({title:'原文证据',paragraphs:r.evidence.length?r.evidence.map(e=>`片段 ${e.chunk_index}\n${e.text}`):['没有单独存储的证据片段。']})
       result.sections.push({title:'来源文档',paragraphs:[r.document_title||r.document_file_name||'未命名文档',`文档 #${r.source_document_id} · 文件 ${r.document_file_name||'—'}`]})
       result.sections.push(table('价格路径标记',['标记','交易日','窗口'],prices.markers.map(m=>[m.label,formatDate(m.trade_date),m.window_days?`${m.window_days} 日`:'—'])))

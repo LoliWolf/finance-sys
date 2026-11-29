@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import DashboardView from './DashboardView.vue'
 import PageExportButton from '../components/PageExportButton.vue'
 
-const mocks = vi.hoisted(() => ({ bloggerRankings: vi.fn(), pageExport: vi.fn(), push: vi.fn() }))
+const mocks = vi.hoisted(() => ({ bloggerRankings: vi.fn(), rankingPersistence: vi.fn(), performanceMeta: vi.fn(), pageExport: vi.fn(), push: vi.fn() }))
 vi.mock('../api/client', () => ({ api: mocks }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 
@@ -26,6 +26,8 @@ describe('dashboard blogger search', () => {
 
   beforeEach(() => {
     vi.resetAllMocks()
+    mocks.performanceMeta.mockResolvedValue({ windows: [1, 2, 3, 5, 10, 30, 90], default_window_days: 30, default_min_sample_count: 5, default_sort: 'win_rate', sorts: ['win_rate', 'win_rate_lower'], benchmark_ts_code: '510300.SH', benchmark_name: '沪深300ETF', quote_source: 'TUSHARE', calc_version: 'v4' })
+    mocks.rankingPersistence.mockResolvedValue({ window_days: 30, split_date: '2026-06-16', before_from: '2026-02-01', after_to: '2026-10-15', min_sample_count: 5, metrics: [{ metric: 'win_rate', blogger_count: 32, rank_correlation: -0.18, significance_threshold: 0.35, top_third_after: 0.3, bottom_third_after: 0.35 }], bloggers: [] })
     mocks.bloggerRankings.mockImplementation((query: Record<string, unknown>) => Promise.resolve(response(
       query.blogger_name === '小作文' ? [ranking(57, 9, '小作文')] : query.blogger_name ? [] : [ranking(1, 1, '研究员甲'), ranking(2, 2, '研究员乙')],
     )))
@@ -54,6 +56,16 @@ describe('dashboard blogger search', () => {
     await flushPromises()
     expect(rowNames(wrapper)).toEqual([['1', '研究员甲'], ['2', '研究员乙']])
     expect(wrapper.findComponent(PageExportButton).props('query')).toMatchObject({ blogger_name: '' })
+  })
+
+  it('takes windows and defaults from the meta and tests ranking persistence', async () => {
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.findAll('.segmented button').map((button) => button.text())).toEqual(['1 日', '2 日', '3 日', '5 日', '10 日', '30 日', '90 日'])
+    expect(mocks.rankingPersistence).toHaveBeenCalledWith(expect.objectContaining({ window_days: 30, min_sample_count: 5 }))
+    const panel = wrapper.get('[data-testid="ranking-persistence"]').text()
+    expect(panel).toContain('前后两段的排名没有显著关系')
+    expect(panel).toContain('±0.35')
   })
 
   it('explains an empty search instead of showing the unfiltered ranking', async () => {

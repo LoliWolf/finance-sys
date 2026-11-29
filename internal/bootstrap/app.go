@@ -18,6 +18,7 @@ import (
 	"finance-sys/internal/llm"
 	"finance-sys/internal/marketdata"
 	"finance-sys/internal/nacoscfg"
+	"finance-sys/internal/ntfy"
 	"finance-sys/internal/parser"
 	"finance-sys/internal/rules"
 	"finance-sys/internal/service"
@@ -135,12 +136,13 @@ func Build(ctx context.Context) (*App, error) {
 	tradingBridgeClient := tradingbridgeclient.New(runtime)
 	tradingService := tradingservice.New(db, runtime, tradingAgentClient, tradingBridgeClient, policy.New(), logger)
 	tradingWorker := tradingservice.NewWorker(tradingService, runtime, logger)
-	automaticScheduler, err := service.NewAutomaticScheduler(scheduledTasks, marketDataService, evaluationService, externalDocuments, tradingService, runtime, logger)
+	statsService := stats.NewService(db, runtime)
+	notificationService := service.NewNotificationService(db, runtime, statsService, ntfy.NewClient(), logger)
+	automaticScheduler, err := service.NewAutomaticScheduler(scheduledTasks, marketDataService, evaluationService, externalDocuments, notificationService, tradingService, runtime, logger)
 	if err != nil {
 		_ = dbConnectionClose(db)
 		return nil, err
 	}
-	statsService := stats.NewService(db, runtime)
 
 	var watcher *nacoscfg.Watcher
 	var reloader *nacoscfg.Reloader
@@ -149,7 +151,7 @@ func Build(ctx context.Context) (*App, error) {
 		reloader = nacoscfg.NewReloader(loader, runtime, db, logger)
 	}
 
-	httpServer := httpapi.NewServer(db, runtime, documentService, securityService, marketDataService, evaluationService, statsService, tradingService, automaticScheduler, reloader, logger)
+	httpServer := httpapi.NewServer(db, runtime, documentService, securityService, marketDataService, evaluationService, statsService, tradingService, automaticScheduler, automaticScheduler, reloader, logger)
 	logger.Info("bootstrap build completed")
 	return &App{
 		Runtime:           runtime,

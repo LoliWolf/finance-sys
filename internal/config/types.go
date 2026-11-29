@@ -18,6 +18,7 @@ type Config struct {
 	MarketData              MarketDataConfig        `json:"market_data"`
 	Evaluation              EvaluationConfig        `json:"evaluation"`
 	Scheduler               SchedulerConfig         `json:"scheduler"`
+	Notifications           NotificationsConfig     `json:"notifications"`
 	Trading                 TradingConfig           `json:"trading"`
 	Rules                   RulesConfig             `json:"rules"`
 }
@@ -279,16 +280,19 @@ type EvaluationConfig struct {
 }
 
 type RecommendationPerformanceConfig struct {
-	Enabled               bool                    `json:"enabled"`
-	Windows               []int                   `json:"windows"`
-	QuoteSource           string                  `json:"quote_source"`
-	EntryPriceRule        string                  `json:"entry_price_rule"`
-	BasePriceRule         string                  `json:"base_price_rule"`
-	WinThresholdRatio     float64                 `json:"win_threshold_ratio"`
-	MinQuoteCoverageRatio float64                 `json:"min_quote_coverage_ratio"`
-	CalcVersion           string                  `json:"calc_version"`
-	AsyncWorker           EvaluationWorkerConfig  `json:"async_worker"`
-	Ranking               EvaluationRankingConfig `json:"ranking"`
+	Enabled               bool    `json:"enabled"`
+	Windows               []int   `json:"windows"`
+	QuoteSource           string  `json:"quote_source"`
+	EntryPriceRule        string  `json:"entry_price_rule"`
+	BasePriceRule         string  `json:"base_price_rule"`
+	WinThresholdRatio     float64 `json:"win_threshold_ratio"`
+	MinQuoteCoverageRatio float64 `json:"min_quote_coverage_ratio"`
+	CalcVersion           string  `json:"calc_version"`
+	// BenchmarkTSCode prices every window for the excess return; empty
+	// disables benchmark comparison.
+	BenchmarkTSCode string                  `json:"benchmark_ts_code"`
+	AsyncWorker     EvaluationWorkerConfig  `json:"async_worker"`
+	Ranking         EvaluationRankingConfig `json:"ranking"`
 }
 
 type EvaluationWorkerConfig struct {
@@ -305,6 +309,23 @@ type EvaluationRankingConfig struct {
 	DefaultSort           string `json:"default_sort"`
 }
 
+// RankingSorts lists the supported blogger ranking sort keys. The *_lower keys
+// sort by the lower bound of the 95% Wilson interval so a handful of lucky
+// samples cannot outrank a long record.
+var RankingSorts = []string{
+	"win_rate", "win_rate_lower", "article_win_rate", "avg_return", "excess_return",
+	"beat_rate", "beat_rate_lower", "sample_count", "performance_score",
+}
+
+func IsRankingSort(value string) bool {
+	for _, sort := range RankingSorts {
+		if value == sort {
+			return true
+		}
+	}
+	return false
+}
+
 type SchedulerConfig struct {
 	Enabled                        bool                                   `json:"enabled"`
 	PollIntervalMS                 int                                    `json:"poll_interval_ms"`
@@ -316,6 +337,8 @@ type SchedulerConfig struct {
 	XueqiuDocumentIngestion        DailyTaskScheduleConfig                `json:"xueqiu_document_ingestion"`
 	THSDocumentIngestion           DailyTaskScheduleConfig                `json:"ths_document_ingestion"`
 	EastmoneyDocumentIngestion     DailyTaskScheduleConfig                `json:"eastmoney_document_ingestion"`
+	ConsensusNotification          DailyTaskScheduleConfig                `json:"consensus_notification"`
+	TopBloggerNotification         DailyTaskScheduleConfig                `json:"top_blogger_notification"`
 }
 
 type DailyTaskScheduleConfig struct {
@@ -327,6 +350,49 @@ type DailyTaskScheduleConfig struct {
 type RecommendationEvaluationScheduleConfig struct {
 	DailyTaskScheduleConfig
 	LookbackDays int `json:"lookback_days"`
+}
+
+// NotificationsConfig pushes research digests to the self-hosted ntfy topic.
+// Each digest only lists items that were not pushed before.
+type NotificationsConfig struct {
+	Ntfy        NtfyNotificationConfig       `json:"ntfy"`
+	Consensus   ConsensusNotificationConfig  `json:"consensus"`
+	TopBloggers TopBloggerNotificationConfig `json:"top_bloggers"`
+}
+
+type NtfyNotificationConfig struct {
+	Enabled bool   `json:"enabled"`
+	BaseURL string `json:"base_url"`
+	Topic   string `json:"topic"`
+	// LinkBaseURL is the web console address used for tap-through links;
+	// empty sends messages without links.
+	LinkBaseURL      string `json:"link_base_url"`
+	RequestTimeoutMS int    `json:"request_timeout_ms"`
+	Priority         int    `json:"priority"`
+}
+
+// ConsensusNotificationConfig pushes symbols that at least MinBloggers distinct
+// bloggers recommended long within the last LookbackDays natural days. A pushed
+// symbol is not pushed again for CooldownDays.
+type ConsensusNotificationConfig struct {
+	Enabled      bool `json:"enabled"`
+	LookbackDays int  `json:"lookback_days"`
+	MinBloggers  int  `json:"min_bloggers"`
+	CooldownDays int  `json:"cooldown_days"`
+	MaxItems     int  `json:"max_items"`
+}
+
+// TopBloggerNotificationConfig ranks bloggers by win rate in the WindowDays
+// evaluation window over recommendations from the last RankingLookbackDays
+// natural days, then pushes the new long recommendations of the TopN.
+type TopBloggerNotificationConfig struct {
+	Enabled                    bool `json:"enabled"`
+	WindowDays                 int  `json:"window_days"`
+	RankingLookbackDays        int  `json:"ranking_lookback_days"`
+	TopN                       int  `json:"top_n"`
+	MinSampleCount             int  `json:"min_sample_count"`
+	RecommendationLookbackDays int  `json:"recommendation_lookback_days"`
+	MaxItems                   int  `json:"max_items"`
 }
 
 type TradingConfig struct {

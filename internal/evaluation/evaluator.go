@@ -36,6 +36,20 @@ type Quote struct {
 	High      float64
 	Low       float64
 	Close     float64
+	// PreClose is the exchange's ex-rights reference price for the previous
+	// session's close (Tushare pre_close). Zero means unknown and leaves the
+	// session unadjusted, which is the case for sector indexes.
+	PreClose float64
+}
+
+// Series indexes a quote history by trade date so one benchmark can price
+// every recommendation window of an evaluation run.
+type Series struct {
+	byDate map[time.Time]Quote
+}
+
+func NewSeries(quotes []Quote) *Series {
+	return &Series{byDate: indexQuotesByDate(normalizeQuotes(quotes))}
 }
 
 type Input struct {
@@ -47,6 +61,9 @@ type Input struct {
 	LatestMarketDate      time.Time
 	WinThresholdRatio     float64
 	MinQuoteCoverageRatio float64
+	// Benchmark, when set, prices the same fixed window so the result also
+	// carries the benchmark return and the excess return over it.
+	Benchmark *Series
 }
 
 type Result struct {
@@ -70,11 +87,18 @@ type Result struct {
 	WinFlag                 *bool
 	BestTradeDate           *time.Time
 	WorstTradeDate          *time.Time
+	// AdjustmentFactor is the cumulative ex-rights factor from entry to exit:
+	// returns use ExitClosePrice multiplied by it. 1 means no corporate action.
+	AdjustmentFactor     *float64
+	BenchmarkReturnRatio *float64
+	ExcessReturnRatio    *float64
 }
 
 // EvaluateWindow calculates a single recommendation window without external IO.
 // MarketTradingDates define the fixed trading-day boundary. Quotes missing because
 // of suspension or incomplete data never extend the window to a later date.
+// Prices are adjusted for dividends, bonus shares and splits inside the window,
+// so a holder is never credited with a loss the ex-rights reference price explains.
 func EvaluateWindow(input Input) Result {
 	result := Result{ExpectedQuoteCount: input.WindowDays}
 	if input.WindowDays <= 0 {
@@ -160,14 +184,16 @@ func EvaluateWindow(input Input) Result {
 		}
 	}
 
-	rawReturn := exit.Close/entry.Open - 1
+	adjustedQuotes, adjustmentFactor := adjustForCorporateActions(windowQuotes)
+	adjustedExitClose := adjustedQuotes[len(adjustedQuotes)-1].Close
+	rawReturn := adjustedExitClose/entry.Open - 1
 	directionReturn := rawReturn
 	if direction == "SHORT" {
-		directionReturn = entry.Open/exit.Close - 1
+		directionReturn = entry.Open/adjustedExitClose - 1
 	}
 
-	bestRatio, adverseRatio, bestDate, worstDate := extremes(direction, entry.Open, windowQuotes)
-	maxDrawdown := calculateMaxDrawdown(direction, entry.Open, windowQuotes)
+	bestRatio, adverseRatio, bestDate, worstDate := extremes(direction, entry.Open, adjustedQuotes)
+	maxDrawdown := calculateMaxDrawdown(direction, entry.Open, adjustedQuotes)
 	win := directionReturn > input.WinThresholdRatio
 
 	result.Status = StatusReady
@@ -179,7 +205,75 @@ func EvaluateWindow(input Input) Result {
 	result.WinFlag = boolPtr(win)
 	result.BestTradeDate = timePtr(bestDate)
 	result.WorstTradeDate = timePtr(worstDate)
+	result.AdjustmentFactor = floatPtr(adjustmentFactor)
+	if benchmarkReturn, ok := input.Benchmark.windowReturn(windowTradingDates); ok {
+		benchmarkDirectionReturn := benchmarkReturn
+		if direction == "SHORT" {
+			benchmarkDirectionReturn = 1/(1+benchmarkReturn) - 1
+		}
+		result.BenchmarkReturnRatio = floatPtr(benchmarkReturn)
+		result.ExcessReturnRatio = floatPtr(directionReturn - benchmarkDirectionReturn)
+	}
 	return result
+}
+
+// adjustForCorporateActions rescales every session after the first so prices
+// stay continuous with it. The returned factor is the cumulative factor of the
+// last session.
+func adjustForCorporateActions(quotes []Quote) ([]Quote, float64) {
+	factors := CumulativeAdjustment(quotes)
+	adjusted := make([]Quote, len(quotes))
+	for index, quote := range quotes {
+		factor := factors[index]
+		adjusted[index] = Quote{
+			TradeDate: quote.TradeDate,
+			Open:      quote.Open * factor,
+			High:      quote.High * factor,
+			Low:       quote.Low * factor,
+			Close:     quote.Close * factor,
+			PreClose:  quote.PreClose * factor,
+		}
+	}
+	if len(factors) == 0 {
+		return adjusted, 1
+	}
+	return adjusted, factors[len(factors)-1]
+}
+
+// windowReturn prices a fixed window from the first session's open to the last
+// session's ex-rights adjusted close. A missing or invalid session makes the
+// benchmark unavailable instead of silently shortening the window.
+func (s *Series) windowReturn(dates []time.Time) (float64, bool) {
+	if s == nil || len(dates) == 0 {
+		return 0, false
+	}
+	window := make([]Quote, 0, len(dates))
+	for _, date := range dates {
+		quote, ok := s.byDate[date]
+		if !ok || !validQuote(quote) {
+			return 0, false
+		}
+		window = append(window, quote)
+	}
+	adjusted, _ := adjustForCorporateActions(window)
+	return adjusted[len(adjusted)-1].Close/window[0].Open - 1, true
+}
+
+// CumulativeAdjustment returns, for quotes in trade-date order, the running
+// ex-rights factor of each session relative to the first one: each session
+// multiplies it by the previous raw close over its ex-rights reference close.
+// Without corporate actions the two are equal and the factor stays exactly 1.
+// Dividing two entries re-anchors prices at any session.
+func CumulativeAdjustment(quotes []Quote) []float64 {
+	factors := make([]float64, len(quotes))
+	factor := 1.0
+	for index, quote := range quotes {
+		if index > 0 && validPrice(quote.PreClose) && validPrice(quotes[index-1].Close) {
+			factor *= quotes[index-1].Close / quote.PreClose
+		}
+		factors[index] = factor
+	}
+	return factors
 }
 
 func indexQuotesByDate(quotes []Quote) map[time.Time]Quote {

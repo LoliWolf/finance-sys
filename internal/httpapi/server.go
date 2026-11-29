@@ -38,8 +38,15 @@ type wireDeskRunEnqueuer interface {
 	EnqueueManualEastmoneyRun(context.Context, service.WireDeskIngestionRequest) (*db_model.ScheduledTaskRun, error)
 }
 
+// notificationRunner previews or queues the ntfy digests (AutomaticScheduler).
+type notificationRunner interface {
+	PreviewNotification(context.Context, string) (*service.NotificationResult, error)
+	EnqueueManualNotificationRun(context.Context, string) (*db_model.ScheduledTaskRun, error)
+}
+
 type Server struct {
 	wireDeskRuns       wireDeskRunEnqueuer
+	notifications      notificationRunner
 	db                 *gorm.DB
 	runtime            *config.Runtime
 	documents          *service.DocumentService
@@ -90,6 +97,8 @@ type performanceStatsService interface {
 	SecuritySummary(context.Context, string, stats.Filter) (*stats.SecurityRankingItem, error)
 	DocumentReports(context.Context, stats.DocumentReportListFilter) (*stats.DocumentReportList, error)
 	DocumentReport(context.Context, int64) (*stats.DocumentReport, error)
+	PerformanceMeta(context.Context) (*stats.PerformanceMeta, error)
+	RankingPersistence(context.Context, stats.Filter, *time.Time) (*stats.RankingPersistenceResponse, error)
 }
 
 func NewServer(
@@ -102,6 +111,7 @@ func NewServer(
 	performanceStats performanceStatsService,
 	trading *tradingservice.Service,
 	wireDeskRuns wireDeskRunEnqueuer,
+	notifications notificationRunner,
 	reloader ConfigReloader,
 	logger *slog.Logger,
 ) *Server {
@@ -123,6 +133,7 @@ func NewServer(
 		stats:              performanceStats,
 		trading:            trading,
 		wireDeskRuns:       wireDeskRuns,
+		notifications:      notifications,
 		reloader:           reloader,
 		logger:             logger,
 		bridgeNonces:       make(map[string]time.Time),
@@ -170,6 +181,8 @@ func (s *Server) Router() http.Handler {
 		r.Get("/page-reports/{kind}", s.handlePageExport)
 		r.Get("/document-reports", s.handleListDocumentReports)
 		r.Get("/bloggers/rankings", s.handleBloggerRankings)
+		r.Get("/bloggers/ranking-persistence", s.handleRankingPersistence)
+		r.Get("/performance/meta", s.handlePerformanceMeta)
 		r.Get("/bloggers/{id}/performance/summary", s.handleBloggerPerformanceSummary)
 		r.Get("/bloggers/{id}/performance/timeseries", s.handleBloggerPerformanceTimeseries)
 		r.Get("/bloggers/{id}/recommendations/performance", s.handleBloggerRecommendationPerformance)
@@ -189,6 +202,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/admin/external-documents/xueqiu/runs", s.handleEnqueueXueqiuRun)
 		r.Post("/admin/external-documents/ths/runs", s.handleEnqueueTHSRun)
 		r.Post("/admin/external-documents/eastmoney/runs", s.handleEnqueueEastmoneyRun)
+		r.Post("/admin/notifications/{kind}/runs", s.handleNotificationRun)
 		r.Get("/admin/scheduled-task-runs/{id}", s.handleGetScheduledTaskRun)
 		r.Post("/trading/agent-runs", s.handleCreateTradingAgentRun)
 		r.Get("/trading/agent-runs/{id}", s.handleGetTradingAgentRun)

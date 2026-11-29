@@ -7,6 +7,7 @@ export interface PageExportSnapshot {
   data_as_of?: string | null
   quote_source?: string
   calc_version?: string
+  benchmark_ts_code?: string
   filters?: Record<string, string>
   max_items: number
   cycle_limit?: number

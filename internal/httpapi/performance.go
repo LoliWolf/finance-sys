@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"finance-sys/internal/config"
 	"finance-sys/internal/dal"
 	"finance-sys/internal/stats"
 
@@ -26,6 +27,32 @@ func (s *Server) handleBloggerRankings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handlePerformanceMeta(w http.ResponseWriter, r *http.Request) {
+	response, err := s.performanceStats().PerformanceMeta(r.Context())
+	writeStatsResponse(w, response, err)
+}
+
+// handleRankingPersistence takes the ranking filters plus an optional
+// split_date (YYYY-MM-DD) dividing the earlier and later halves.
+func (s *Server) handleRankingPersistence(w http.ResponseWriter, r *http.Request) {
+	filter, err := parsePerformanceFilter(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	var splitDate *time.Time
+	if raw := strings.TrimSpace(r.URL.Query().Get("split_date")); raw != "" {
+		value, parseErr := time.Parse(time.DateOnly, raw)
+		if parseErr != nil {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid split_date %q, expected YYYY-MM-DD", raw))
+			return
+		}
+		splitDate = &value
+	}
+	response, err := s.performanceStats().RankingPersistence(r.Context(), filter, splitDate)
+	writeStatsResponse(w, response, err)
 }
 
 func (s *Server) handleBloggerPerformanceSummary(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +224,7 @@ func parsePerformanceFilter(r *http.Request) (stats.Filter, error) {
 	if filter.Status != "" && !stringInSet(strings.ToUpper(filter.Status), "READY", "PENDING", "INCOMPLETE", "NO_SECURITY", "UNSUPPORTED", "FAILED") {
 		return filter, fmt.Errorf("invalid status %q", filter.Status)
 	}
-	if filter.Sort != "" && !stringInSet(filter.Sort, "win_rate", "article_win_rate", "avg_return", "sample_count", "performance_score") {
+	if filter.Sort != "" && !config.IsRankingSort(filter.Sort) {
 		return filter, fmt.Errorf("invalid sort %q", filter.Sort)
 	}
 	return filter, nil

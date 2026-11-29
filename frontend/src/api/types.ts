@@ -7,7 +7,28 @@ export interface ArticleWinStats {
   article_win_rate: number
 }
 
-export interface Overview extends ArticleWinStats {
+// READY samples compared with the configured benchmark over the same window;
+// samples whose benchmark window was incomplete are left out.
+export interface BenchmarkStats {
+  excess_sample_count: number
+  beat_count: number
+  beat_rate: number
+  beat_rate_lower: number | null
+  beat_rate_upper: number | null
+  avg_excess_return_ratio: number
+  median_excess_return_ratio: number
+  avg_excess_return_lower: number | null
+  avg_excess_return_upper: number | null
+  avg_benchmark_return_ratio: number
+}
+
+// 95% Wilson interval of the recommendation win rate.
+export interface WinRateInterval {
+  win_rate_lower: number | null
+  win_rate_upper: number | null
+}
+
+export interface Overview extends ArticleWinStats, BenchmarkStats {
   total_bloggers: number
   evaluated_recommendations: number
   pending_recommendations: number
@@ -16,7 +37,7 @@ export interface Overview extends ArticleWinStats {
   average_return_ratio: number
 }
 
-export interface BloggerRankingItem extends ArticleWinStats {
+export interface BloggerRankingItem extends ArticleWinStats, BenchmarkStats, WinRateInterval {
   rank: number
   blogger_id: number
   blogger_name: string
@@ -45,7 +66,7 @@ export interface BloggerRankingResponse {
   items: BloggerRankingItem[]
 }
 
-export interface WindowSummary {
+export interface WindowSummary extends BenchmarkStats, WinRateInterval {
   window_days: number
   sample_count: number
   evaluated_count: number
@@ -71,7 +92,7 @@ export interface BloggerSummaryResponse {
   windows: BloggerWindowSummary[]
 }
 
-export interface TimeseriesPoint extends ArticleWinStats {
+export interface TimeseriesPoint extends ArticleWinStats, BenchmarkStats {
   period: string
   window_days: number
   sample_count: number
@@ -112,7 +133,10 @@ export interface RecommendationPerformanceItem {
   entry_price: number | null
   exit_date: string | null
   exit_close_price: number | null
+  adjustment_factor: number | null
   direction_return_ratio: number | null
+  benchmark_return_ratio: number | null
+  excess_return_ratio: number | null
   max_favorable_return_ratio: number | null
   max_adverse_return_ratio: number | null
   max_drawdown_ratio: number | null
@@ -218,6 +242,7 @@ export interface WindowMetric {
   entry_price: number | null
   exit_date: string | null
   exit_close_price: number | null
+  adjustment_factor: number | null
   expected_quote_count: number
   actual_quote_count: number
   missing_quote_count: number
@@ -229,6 +254,9 @@ export interface WindowMetric {
   win_flag: boolean | null
   best_trade_date: string | null
   worst_trade_date: string | null
+  benchmark_ts_code: string
+  benchmark_return_ratio: number | null
+  excess_return_ratio: number | null
 }
 
 export interface RecommendationContext {
@@ -279,11 +307,14 @@ export interface PriceSeriesResponse {
   ts_code: string
   security_name: string
   recommend_date: string
+  // Prices are ex-rights adjusted and anchored at the entry session.
+  price_adjustment: string
+  adjustment_anchor_date: string | null
   items: PricePoint[]
   markers: PriceMarker[]
 }
 
-export interface SecurityRankingItem {
+export interface SecurityRankingItem extends BenchmarkStats, WinRateInterval {
   rank: number
   security_master_id: number
   ts_code: string
@@ -308,6 +339,44 @@ export interface SecurityRankingItem {
 export interface SecurityRankingResponse {
   window_days: number
   items: SecurityRankingItem[]
+}
+
+export interface PerformanceMeta {
+  windows: number[]
+  default_window_days: number
+  default_min_sample_count: number
+  default_sort: string
+  sorts: string[]
+  benchmark_ts_code: string
+  benchmark_name: string
+  quote_source: string
+  calc_version: string
+}
+
+export interface RankingPersistencePeriod {
+  evaluated_count: number
+  win_rate: number
+  excess_sample_count: number
+  avg_excess_return_ratio: number | null
+}
+
+export interface RankingPersistenceMetric {
+  metric: 'win_rate' | 'excess_return'
+  blogger_count: number
+  rank_correlation: number | null
+  significance_threshold: number | null
+  top_third_after: number | null
+  bottom_third_after: number | null
+}
+
+export interface RankingPersistenceResponse {
+  window_days: number
+  split_date: string
+  before_from: string
+  after_to: string
+  min_sample_count: number
+  metrics: RankingPersistenceMetric[]
+  bloggers: Array<{ blogger_id: number; blogger_name: string; institution: string; before: RankingPersistencePeriod; after: RankingPersistencePeriod }>
 }
 
 export interface EvaluationRun {
@@ -378,7 +447,10 @@ export interface DocumentReportWindowMetric {
   entry_price: number | null
   exit_date: string | null
   exit_close_price: number | null
+  adjustment_factor: number | null
   direction_return_ratio: number | null
+  benchmark_return_ratio: number | null
+  excess_return_ratio: number | null
   max_favorable_return_ratio: number | null
   max_adverse_return_ratio: number | null
   max_drawdown_ratio: number | null
@@ -399,6 +471,7 @@ export interface DocumentReportCurrentMetric {
   entry_price: number | null
   latest_trade_date: string | null
   latest_close_price: number | null
+  adjustment_factor: number | null
   direction_return_ratio: number | null
   win_flag: boolean | null
 }

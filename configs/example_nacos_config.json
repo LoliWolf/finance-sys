@@ -269,6 +269,9 @@
     "recommendation_performance": {
       "enabled": false,
       "windows": [
+        1,
+        2,
+        3,
         5,
         10,
         30,
@@ -279,7 +282,8 @@
       "base_price_rule": "RECOMMEND_DATE_CLOSE_OR_NEXT_CLOSE",
       "win_threshold_ratio": 0,
       "min_quote_coverage_ratio": 1,
-      "calc_version": "rec-performance-v3-sector",
+      "calc_version": "rec-performance-v4-adjusted",
+      "benchmark_ts_code": "510300.SH",
       "async_worker": {
         "enabled": false,
         "poll_interval_ms": 1000,
@@ -290,7 +294,7 @@
       "ranking": {
         "default_window_days": 30,
         "default_min_sample_count": 5,
-        "default_sort": "win_rate"
+        "default_sort": "win_rate_lower"
       }
     }
   },
@@ -333,6 +337,42 @@
       "enabled": false,
       "hour": 7,
       "minute": 0
+    },
+    "consensus_notification": {
+      "enabled": false,
+      "hour": 8,
+      "minute": 30
+    },
+    "top_blogger_notification": {
+      "enabled": false,
+      "hour": 8,
+      "minute": 30
+    }
+  },
+  "notifications": {
+    "ntfy": {
+      "enabled": false,
+      "base_url": "http://127.0.0.1:30012",
+      "topic": "notify",
+      "link_base_url": "",
+      "request_timeout_ms": 15000,
+      "priority": 3
+    },
+    "consensus": {
+      "enabled": false,
+      "lookback_days": 3,
+      "min_bloggers": 5,
+      "cooldown_days": 7,
+      "max_items": 15
+    },
+    "top_bloggers": {
+      "enabled": false,
+      "window_days": 5,
+      "ranking_lookback_days": 30,
+      "top_n": 3,
+      "min_sample_count": 10,
+      "recommendation_lookback_days": 3,
+      "max_items": 30
     }
   },
   "trading": {

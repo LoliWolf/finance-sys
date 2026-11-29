@@ -29,8 +29,8 @@ func pageReportFixture(t *testing.T, count int) *Service {
 		`CREATE TABLE documents(id INTEGER PRIMARY KEY,title TEXT,file_name TEXT,author TEXT,institution TEXT,status TEXT,config_version INTEGER,created_at DATETIME,updated_at DATETIME,raw_content TEXT)`,
 		`CREATE TABLE recommendation_events(id INTEGER PRIMARY KEY,blogger_id INTEGER,source_document_id INTEGER,symbol TEXT,asset_type TEXT,market TEXT,direction TEXT,recommend_date DATE,thesis TEXT,status TEXT,reference_price REAL,confidence REAL)`,
 		`CREATE TABLE security_master(ts_code TEXT PRIMARY KEY,name TEXT,sector_type TEXT)`,
-		`CREATE TABLE recommendation_event_window_metrics(id INTEGER PRIMARY KEY,recommendation_event_id INTEGER,blogger_id INTEGER,security_master_id INTEGER,ts_code TEXT,symbol TEXT,security_name TEXT,asset_type TEXT,market TEXT,industry TEXT,sector_type TEXT,direction TEXT,recommend_date DATE,window_days INTEGER,status TEXT,reason_code TEXT,reason_message TEXT,quote_source TEXT,calc_version TEXT,entry_date DATE,entry_price REAL,exit_date DATE,exit_close_price REAL,raw_return_ratio REAL,direction_return_ratio REAL,max_favorable_return_ratio REAL,max_adverse_return_ratio REAL,max_drawdown_ratio REAL,win_flag INTEGER)`,
-		`CREATE TABLE stock_daily_quotes(id INTEGER PRIMARY KEY,ts_code TEXT,source TEXT,trade_date DATE,open_price REAL,close_price REAL,high_price REAL,low_price REAL,volume REAL,pct_chg REAL)`,
+		`CREATE TABLE recommendation_event_window_metrics(id INTEGER PRIMARY KEY,recommendation_event_id INTEGER,blogger_id INTEGER,security_master_id INTEGER,ts_code TEXT,symbol TEXT,security_name TEXT,asset_type TEXT,market TEXT,industry TEXT,sector_type TEXT,direction TEXT,recommend_date DATE,window_days INTEGER,status TEXT,reason_code TEXT,reason_message TEXT,quote_source TEXT,calc_version TEXT,entry_date DATE,entry_price REAL,exit_date DATE,exit_close_price REAL,adjustment_factor REAL,raw_return_ratio REAL,direction_return_ratio REAL,max_favorable_return_ratio REAL,max_adverse_return_ratio REAL,max_drawdown_ratio REAL,win_flag INTEGER,benchmark_ts_code TEXT,benchmark_return_ratio REAL,excess_return_ratio REAL)`,
+		`CREATE TABLE stock_daily_quotes(id INTEGER PRIMARY KEY,ts_code TEXT,source TEXT,trade_date DATE,open_price REAL,close_price REAL,high_price REAL,low_price REAL,volume REAL,pct_chg REAL,pre_close_price REAL)`,
 		`CREATE TABLE recommendation_event_evidences(id INTEGER PRIMARY KEY,recommendation_event_id INTEGER,chunk_index INTEGER,evidence_text TEXT)`,
 		`CREATE TABLE untrackable_targets(id INTEGER PRIMARY KEY,document_id INTEGER,is_active INTEGER)`,
 		`CREATE TABLE recommendation_evaluation_runs(id INTEGER PRIMARY KEY,run_type TEXT,status TEXT,target_event_count INTEGER,evaluated_event_count INTEGER,window_metric_count INTEGER,pending_count INTEGER,incomplete_count INTEGER,failed_count INTEGER,queued_at DATETIME,request_params_json TEXT)`,
@@ -59,7 +59,7 @@ func pageReportFixture(t *testing.T, count int) *Service {
 		}
 		return nil
 	}))
-	require.NoError(t, db.Exec(`INSERT INTO stock_daily_quotes VALUES(1,'000001.SH','TUSHARE',?,10,11,12,9,100,0.1)`, date).Error)
+	require.NoError(t, db.Exec(`INSERT INTO stock_daily_quotes VALUES(1,'000001.SH','TUSHARE',?,10,11,12,9,100,0.1,10)`, date).Error)
 	cfg := &config.Config{}
 	cfg.Evaluation.RecommendationPerformance.Windows = []int{5, 10, 30, 90}
 	cfg.Evaluation.RecommendationPerformance.QuoteSource = "TUSHARE"

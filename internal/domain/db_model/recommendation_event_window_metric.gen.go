@@ -36,6 +36,7 @@ type RecommendationEventWindowMetric struct {
 	EntryPrice              *float64   `gorm:"column:entry_price;type:decimal(18,4)" json:"entry_price"`
 	ExitDate                *time.Time `gorm:"column:exit_date;type:date" json:"exit_date"`
 	ExitClosePrice          *float64   `gorm:"column:exit_close_price;type:decimal(18,4)" json:"exit_close_price"`
+	AdjustmentFactor        *float64   `gorm:"column:adjustment_factor;type:decimal(20,10)" json:"adjustment_factor"`
 	ExpectedQuoteCount      int32      `gorm:"column:expected_quote_count;type:int;not null" json:"expected_quote_count"`
 	ActualQuoteCount        int32      `gorm:"column:actual_quote_count;type:int;not null" json:"actual_quote_count"`
 	MissingQuoteCount       int32      `gorm:"column:missing_quote_count;type:int;not null" json:"missing_quote_count"`
@@ -47,6 +48,9 @@ type RecommendationEventWindowMetric struct {
 	WinFlag                 *bool      `gorm:"column:win_flag;type:tinyint(1)" json:"win_flag"`
 	BestTradeDate           *time.Time `gorm:"column:best_trade_date;type:date" json:"best_trade_date"`
 	WorstTradeDate          *time.Time `gorm:"column:worst_trade_date;type:date" json:"worst_trade_date"`
+	BenchmarkTSCode         string     `gorm:"column:benchmark_ts_code;type:varchar(16);not null" json:"benchmark_ts_code"`
+	BenchmarkReturnRatio    *float64   `gorm:"column:benchmark_return_ratio;type:decimal(18,8)" json:"benchmark_return_ratio"`
+	ExcessReturnRatio       *float64   `gorm:"column:excess_return_ratio;type:decimal(18,8)" json:"excess_return_ratio"`
 	EvaluationRunID         int64      `gorm:"column:evaluation_run_id;type:bigint;not null" json:"evaluation_run_id"`
 	CalcVersion             string     `gorm:"column:calc_version;type:varchar(64);not null" json:"calc_version"`
 	ConfigVersion           int64      `gorm:"column:config_version;type:bigint;not null" json:"config_version"`

@@ -7,7 +7,7 @@ import type { DocumentReport, DocumentReportBloggerGroup, DocumentReportRecommen
 import MetricCard from '../components/MetricCard.vue'
 import StatePanel from '../components/StatePanel.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { assetTypeLabel, formatDate, formatNumber, formatPercent, marketLabel, returnTone, sectorTypeLabel } from '../utils/format'
+import { adjustmentNote, assetTypeLabel, formatDate, formatNumber, formatPercent, marketLabel, returnTone, sectorTypeLabel } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -218,8 +218,8 @@ onBeforeUnmount(() => {
         <header class="panel-header"><div><h2>本文固定窗口表现</h2><p>每个窗口独立统计，只将 READY 样本纳入胜率和收益率。</p></div><span class="muted">T+1 开盘入场</span></header>
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>窗口</th><th>样本</th><th>可评估</th><th>未到期</th><th>不可评估</th><th>胜率</th><th>平均收益</th><th>中位收益</th><th>最佳 / 最差</th></tr></thead>
-            <tbody><tr v-for="item in report.summary.windows" :key="item.window_days"><td><strong>{{ item.window_days }} 个交易日</strong></td><td>{{ item.sample_count }}</td><td>{{ item.evaluated_count }}</td><td>{{ item.pending_count }}</td><td>{{ item.incomplete_count }}</td><td>{{ formatPercent(evaluatedValue(item.win_rate, item.evaluated_count)) }}</td><td><span class="return-value" :class="returnTone(evaluatedValue(item.avg_return_ratio, item.evaluated_count))">{{ formatPercent(evaluatedValue(item.avg_return_ratio, item.evaluated_count)) }}</span></td><td>{{ formatPercent(evaluatedValue(item.median_return_ratio, item.evaluated_count)) }}</td><td><span class="positive">{{ formatPercent(evaluatedValue(item.best_return_ratio, item.evaluated_count)) }}</span> / <span class="negative">{{ formatPercent(evaluatedValue(item.worst_return_ratio, item.evaluated_count)) }}</span></td></tr></tbody>
+            <thead><tr><th>窗口</th><th>样本</th><th>可评估</th><th>未到期</th><th>不可评估</th><th>胜率</th><th>平均收益</th><th>中位收益</th><th>跑赢基准</th><th>平均超额</th><th>最佳 / 最差</th></tr></thead>
+            <tbody><tr v-for="item in report.summary.windows" :key="item.window_days"><td><strong>{{ item.window_days }} 个交易日</strong></td><td>{{ item.sample_count }}</td><td>{{ item.evaluated_count }}</td><td>{{ item.pending_count }}</td><td>{{ item.incomplete_count }}</td><td>{{ formatPercent(evaluatedValue(item.win_rate, item.evaluated_count)) }}</td><td><span class="return-value" :class="returnTone(evaluatedValue(item.avg_return_ratio, item.evaluated_count))">{{ formatPercent(evaluatedValue(item.avg_return_ratio, item.evaluated_count)) }}</span></td><td>{{ formatPercent(evaluatedValue(item.median_return_ratio, item.evaluated_count)) }}</td><td>{{ formatPercent(evaluatedValue(item.beat_rate, item.excess_sample_count)) }}</td><td><span class="return-value" :class="returnTone(evaluatedValue(item.avg_excess_return_ratio, item.excess_sample_count))">{{ formatPercent(evaluatedValue(item.avg_excess_return_ratio, item.excess_sample_count)) }}</span></td><td><span class="positive">{{ formatPercent(evaluatedValue(item.best_return_ratio, item.evaluated_count)) }}</span> / <span class="negative">{{ formatPercent(evaluatedValue(item.worst_return_ratio, item.evaluated_count)) }}</span></td></tr></tbody>
           </table>
         </div>
       </article>
@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
           <div class="report-current-line">
             <div><span>当前状态</span><StatusBadge :status="item.current.status" /></div>
             <div><span>入场</span><strong>{{ formatDate(item.current.entry_date) }} <small>{{ item.current.entry_price == null ? '' : `@ ${formatNumber(item.current.entry_price)}` }}</small></strong></div>
-            <div><span>最新收盘</span><strong>{{ formatDate(item.current.latest_trade_date) }} <small>{{ item.current.latest_close_price == null ? '' : `@ ${formatNumber(item.current.latest_close_price)}` }}</small></strong></div>
+            <div><span>最新收盘</span><strong>{{ formatDate(item.current.latest_trade_date) }} <small>{{ item.current.latest_close_price == null ? '' : `@ ${formatNumber(item.current.latest_close_price)}` }}</small><small v-if="adjustmentNote(item.current.adjustment_factor)"> · {{ adjustmentNote(item.current.adjustment_factor) }}</small></strong></div>
             <div><span>截至目前方向收益</span><strong class="return-value" :class="returnTone(item.current.direction_return_ratio)">{{ formatPercent(item.current.direction_return_ratio) }}</strong></div>
           </div>
           <p v-if="item.current.reason_message && item.current.status !== 'READY'" class="report-reason">{{ item.current.reason_message }}</p>

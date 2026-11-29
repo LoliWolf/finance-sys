@@ -3,7 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Flame, Layers3, RefreshCw, Search, UsersRound } from 'lucide-vue-next'
 import { api } from '../api/client'
-import type { RecommendationPerformanceList, SecurityRankingItem, SecurityRankingResponse } from '../api/types'
+import { loadPerformanceMeta } from '../api/performanceMeta'
+import type { PerformanceMeta, RecommendationPerformanceList, SecurityRankingItem, SecurityRankingResponse } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
 import MetricCard from '../components/MetricCard.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -20,6 +21,8 @@ const error = ref('')
 const data = ref<SecurityRankingResponse | null>(null)
 const selected = ref<SecurityRankingItem | null>(null)
 const selectedRecommendations = ref<RecommendationPerformanceList | null>(null)
+const meta = ref<PerformanceMeta | null>(null)
+const windowOptions = computed(() => meta.value?.windows || [])
 const windowDays = ref(30)
 const market = ref('')
 const assetType = ref('')
@@ -31,6 +34,18 @@ const { applied: reportFilters, dirty: reportDirty, accept: acceptReportFilters 
 const exportQuery = computed(() => ({ ...reportFilters.value, search: search.value.trim(), selected_ts_code: selected.value?.ts_code || '' }))
 let loadVersion = 0
 let selectionVersion = 0
+
+async function initialize() {
+  try {
+    meta.value = await loadPerformanceMeta()
+    windowDays.value = meta.value.default_window_days
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '评价配置加载失败'
+    loading.value = false
+    return
+  }
+  await load()
+}
 
 async function load() {
   const version = ++loadVersion
@@ -94,8 +109,10 @@ const distributionOption = computed(() => ({
   series: [{ type: 'scatter', symbolSize: (value: number[]) => Math.max(10, Math.min(28, 8 + value[2] * 20)), data: filteredItems.value.map((item) => ({ name: item.security_name || item.ts_code, value: [item.recommendation_count, item.avg_return_ratio, item.win_rate], itemStyle: { color: item.avg_return_ratio >= 0 ? '#4f7160' : '#b95e43', opacity: .75 } })) }],
 }))
 
-watch(windowDays, load)
-onMounted(load)
+watch(windowDays, () => {
+  if (meta.value) void load()
+})
+onMounted(initialize)
 </script>
 
 <template>
@@ -109,12 +126,12 @@ onMounted(load)
     </PageHeader>
 
     <section class="filter-bar">
-      <div class="field"><label>观察窗口</label><div class="segmented"><button v-for="value in [5, 10, 30, 90]" :key="value" type="button" :class="{ active: windowDays === value }" @click="windowDays = value">{{ value }} 日</button></div></div>
+      <div class="field"><label>观察窗口</label><div class="segmented"><button v-for="value in windowOptions" :key="value" type="button" :class="{ active: windowDays === value }" @click="windowDays = value">{{ value }} 日</button></div></div>
       <div class="field grow"><label>页内搜索</label><div style="position:relative"><Search :size="15" style="position:absolute;left:11px;top:12px;color:#8e867c"/><input v-model="search" style="padding-left:34px" placeholder="名称、代码或行业" /></div></div>
 		<div class="field"><label>市场</label><select v-model="market"><option value="">全部</option><option value="SH">沪市</option><option value="SZ">深市</option><option value="BJ">北交所</option><option value="DC">东方财富板块</option></select></div>
 		<div class="field"><label>资产</label><select v-model="assetType"><option value="">全部</option><option value="A_SHARE">A 股</option><option value="ETF">ETF</option><option value="SECTOR">板块指数</option></select></div>
       <div class="field"><label>最少样本</label><input v-model.number="minSampleCount" type="number" min="0" /></div>
-      <div class="field"><label>排序</label><select v-model="sort"><option value="sample_count">热度</option><option value="win_rate">胜率</option><option value="avg_return">平均收益</option></select></div>
+      <div class="field"><label>排序</label><select v-model="sort"><option value="sample_count">热度</option><option value="win_rate">胜率</option><option value="win_rate_lower">胜率下限（95%）</option><option value="avg_return">平均收益</option><option value="excess_return">平均超额</option></select></div>
       <button class="button primary" type="button" @click="load">应用筛选</button>
     </section>
 
@@ -137,7 +154,7 @@ onMounted(load)
           <header class="panel-header"><div><h2>标的表现榜</h2><p>点击标的，在右侧查看推荐者与具体事件。</p></div><span class="muted">{{ filteredItems.length }} 个标的</span></header>
           <div class="table-wrap" style="max-height:640px;overflow:auto">
             <table class="data-table">
-              <thead><tr><th>排名</th><th>标的</th><th>推荐</th><th>博主</th><th>胜率</th><th>平均收益</th><th>最佳 / 最差</th></tr></thead>
+              <thead><tr><th>排名</th><th>标的</th><th>推荐</th><th>博主</th><th>胜率</th><th>平均收益</th><th>平均超额</th><th>最佳 / 最差</th></tr></thead>
               <tbody>
                 <tr v-for="item in filteredItems" :key="item.ts_code" class="clickable" :style="selected?.ts_code === item.ts_code ? 'background:rgba(207,107,77,.07)' : ''" @click="selectSecurity(item)">
                   <td><span class="rank-number" :class="{ top: item.rank <= 3 }">{{ item.rank }}</span></td>
@@ -145,6 +162,7 @@ onMounted(load)
                   <td>{{ item.recommendation_count }}</td><td>{{ item.blogger_count }}</td>
                   <td><span class="return-value" :class="item.win_rate >= .5 ? 'positive' : 'negative'">{{ formatPercent(item.win_rate) }}</span></td>
                   <td><span class="return-value" :class="returnTone(item.avg_return_ratio)">{{ formatPercent(item.avg_return_ratio) }}</span></td>
+                  <td><span class="return-value" :class="returnTone(item.excess_sample_count ? item.avg_excess_return_ratio : null)">{{ formatPercent(item.excess_sample_count ? item.avg_excess_return_ratio : null) }}</span></td>
                   <td><span class="return-value positive">{{ formatPercent(item.best_return_ratio) }}</span> <span class="muted">/</span> <span class="return-value negative">{{ formatPercent(item.worst_return_ratio) }}</span></td>
                 </tr>
               </tbody>

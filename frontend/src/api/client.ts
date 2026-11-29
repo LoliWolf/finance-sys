@@ -7,7 +7,9 @@ import type {
   DocumentReport,
   DocumentReportList,
   EvaluationRun,
+  PerformanceMeta,
   PriceSeriesResponse,
+  RankingPersistenceResponse,
   RecommendationDetail,
   RecommendationLedgerList,
   RecommendationExportReport,
@@ -48,6 +50,8 @@ export const api = {
     return response.json() as Promise<{ status: string }>
   },
   bloggerRankings: (query: Query) => request<BloggerRankingResponse>(`/bloggers/rankings${queryString(query)}`),
+  rankingPersistence: (query: Query) => request<RankingPersistenceResponse>(`/bloggers/ranking-persistence${queryString(query)}`),
+  performanceMeta: () => request<PerformanceMeta>('/performance/meta'),
   bloggerSummary: (id: number, query: Query = {}) => request<BloggerSummaryResponse>(`/bloggers/${id}/performance/summary${queryString(query)}`),
   bloggerTimeseries: (id: number, query: Query = {}) => request<BloggerTimeseriesResponse>(`/bloggers/${id}/performance/timeseries${queryString(query)}`),
   bloggerRecommendations: (id: number, query: Query = {}) => request<RecommendationPerformanceList>(`/bloggers/${id}/recommendations/performance${queryString(query)}`),

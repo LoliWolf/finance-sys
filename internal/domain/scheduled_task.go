@@ -20,6 +20,8 @@ const (
 	ScheduledTaskTypeXueqiuDocuments        ScheduledTaskType = 11
 	ScheduledTaskTypeTHSDocuments           ScheduledTaskType = 12
 	ScheduledTaskTypeEastmoneyDocuments     ScheduledTaskType = 13
+	ScheduledTaskTypeConsensusNotification  ScheduledTaskType = 14
+	ScheduledTaskTypeTopBloggerNotification ScheduledTaskType = 15
 )
 
 func (t ScheduledTaskType) Valid() bool {
@@ -28,6 +30,8 @@ func (t ScheduledTaskType) Valid() bool {
 		ScheduledTaskTypeTradingPreopenDecision, ScheduledTaskTypeTradingExitMonitor, ScheduledTaskTypeTradingReconciliation, ScheduledTaskTypeTradingEODSnapshot:
 		return true
 	case ScheduledTaskTypeTradingPreflight, ScheduledTaskTypeTradingCancelOpen, ScheduledTaskTypeXueqiuDocuments, ScheduledTaskTypeTHSDocuments, ScheduledTaskTypeEastmoneyDocuments:
+		return true
+	case ScheduledTaskTypeConsensusNotification, ScheduledTaskTypeTopBloggerNotification:
 		return true
 	default:
 		return false
@@ -62,6 +66,10 @@ func (t ScheduledTaskType) String() string {
 		return "THS_DOCUMENTS"
 	case ScheduledTaskTypeEastmoneyDocuments:
 		return "EASTMONEY_DOCUMENTS"
+	case ScheduledTaskTypeConsensusNotification:
+		return "CONSENSUS_NOTIFICATION"
+	case ScheduledTaskTypeTopBloggerNotification:
+		return "TOP_BLOGGER_NOTIFICATION"
 	default:
 		return "UNKNOWN_" + strconv.FormatUint(uint64(t), 10)
 	}

@@ -3,13 +3,14 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, BookText, CalendarClock, CandlestickChart, ExternalLink, Target } from 'lucide-vue-next'
 import { api } from '../api/client'
-import type { PriceSeriesResponse, RecommendationDetail } from '../api/types'
+import { benchmarkLabel, loadPerformanceMeta } from '../api/performanceMeta'
+import type { PerformanceMeta, PriceSeriesResponse, RecommendationDetail } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
 import MetricCard from '../components/MetricCard.vue'
 import StatePanel from '../components/StatePanel.vue'
 import PageExportButton from '../components/PageExportButton.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { assetTypeLabel, formatDate, formatNumber, formatPercent, marketLabel, returnTone, sectorTypeLabel } from '../utils/format'
+import { adjustmentNote, assetTypeLabel, formatDate, formatNumber, formatPercent, marketLabel, returnTone, sectorTypeLabel } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,6 +19,8 @@ const loading = ref(true)
 const error = ref('')
 const detail = ref<RecommendationDetail | null>(null)
 const series = ref<PriceSeriesResponse | null>(null)
+const meta = ref<PerformanceMeta | null>(null)
+const benchmarkName = computed(() => benchmarkLabel(meta.value))
 let loadVersion = 0
 
 async function load() {
@@ -25,13 +28,15 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [detailData, seriesData] = await Promise.all([
+    const [detailData, seriesData, metaData] = await Promise.all([
       api.recommendationDetail(eventID.value),
       api.priceSeries(eventID.value, { days_before: 5, days_after: 90 }),
+      loadPerformanceMeta(),
     ])
     if (version !== loadVersion) return
     detail.value = detailData
     series.value = seriesData
+    meta.value = metaData
   } catch (cause) {
     if (version !== loadVersion) return
     error.value = cause instanceof Error ? cause.message : '推荐详情加载失败'
@@ -118,24 +123,27 @@ watch(eventID, load)
         <MetricCard label="最大浮盈" :value="formatPercent(headlineMetric?.max_favorable_return_ratio)" note="窗口内最有利价格" :tone="(headlineMetric?.max_favorable_return_ratio || 0) >= 0 ? 'positive' : 'negative'" />
         <MetricCard label="最大不利波动" :value="formatPercent(headlineMetric?.max_adverse_return_ratio)" note="窗口内最不利价格" tone="negative" />
         <MetricCard label="最大回撤" :value="formatPercent(headlineMetric?.max_drawdown_ratio)" note="按方向净值序列" :icon="CandlestickChart" tone="negative" />
+        <MetricCard label="超额收益" :value="formatPercent(headlineMetric?.excess_return_ratio)" :note="headlineMetric?.benchmark_return_ratio == null ? `同期 ${benchmarkName} 不可用` : `同期 ${benchmarkName} ${formatPercent(headlineMetric.benchmark_return_ratio)}`" :tone="(headlineMetric?.excess_return_ratio || 0) >= 0 ? 'positive' : 'negative'" />
         <MetricCard label="可用窗口" :value="`${readyMetrics.length} / ${sortedMetrics.length}`" :note="`${sortedMetrics.filter((item) => item.status === 'PENDING').length} 个窗口未到期`" :icon="CalendarClock" />
       </section>
 
       <section class="content-grid">
-		<ChartPanel class="span-12" :title="isSector ? '板块指数推荐前后路径' : '推荐前后价格路径'" :description="isSector ? '板块指数 K 线叠加推荐日、观察起点、各窗口终点及最佳与最不利点。' : 'K 线叠加推荐日、T+1 入场、各窗口退出、最佳与最不利点。'" :option="priceOption" :height="490" />
+		<ChartPanel class="span-12" :title="isSector ? '板块指数推荐前后路径' : '推荐前后价格路径'" :description="isSector ? '板块指数 K 线叠加推荐日、观察起点、各窗口终点及最佳与最不利点。' : `K 线叠加推荐日、T+1 入场、各窗口退出、最佳与最不利点；价格以入场日 ${formatDate(series?.adjustment_anchor_date)} 为基准复权，分红送转不会显示成断崖。`" :option="priceOption" :height="490" />
 
         <article class="panel span-12">
-          <header class="panel-header"><div><h2>窗口指标明细</h2><p>同一推荐在 5 / 10 / 30 / 90 个交易日的确定性计算结果。</p></div><span class="mono">{{ series?.ts_code || detail.recommendation.symbol }}</span></header>
+          <header class="panel-header"><div><h2>窗口指标明细</h2><p>同一推荐在各固定交易日窗口的确定性计算结果。退出价是当日真实收盘价，收益已按交易所除权参考价复权；超额对比同一区间的 {{ benchmarkName }}。</p></div><span class="mono">{{ series?.ts_code || detail.recommendation.symbol }}</span></header>
           <div class="table-wrap">
             <table class="data-table">
-			<thead><tr><th>窗口</th><th>状态</th><th>{{ isSector ? '观察起点' : '入场' }}</th><th>{{ isSector ? '窗口终点' : '退出' }}</th><th>方向{{ isSector ? '表现' : '收益' }}</th><th>最大有利</th><th>最大不利</th><th>最大回撤</th><th>结果</th><th>行情覆盖</th></tr></thead>
+			<thead><tr><th>窗口</th><th>状态</th><th>{{ isSector ? '观察起点' : '入场' }}</th><th>{{ isSector ? '窗口终点' : '退出' }}</th><th>方向{{ isSector ? '表现' : '收益' }}</th><th>同期基准</th><th>超额</th><th>最大有利</th><th>最大不利</th><th>最大回撤</th><th>结果</th><th>行情覆盖</th></tr></thead>
               <tbody>
                 <tr v-for="metric in sortedMetrics" :key="metric.window_days">
                   <td><strong>{{ metric.window_days }} 个交易日</strong></td>
                   <td><StatusBadge :status="metric.status" /></td>
                   <td>{{ formatDate(metric.entry_date) }} <small class="muted">{{ metric.entry_price == null ? '' : `@ ${formatNumber(metric.entry_price)}` }}</small></td>
-                  <td>{{ formatDate(metric.exit_date) }} <small class="muted">{{ metric.exit_close_price == null ? '' : `@ ${formatNumber(metric.exit_close_price)}` }}</small></td>
+                  <td>{{ formatDate(metric.exit_date) }} <small class="muted">{{ metric.exit_close_price == null ? '' : `@ ${formatNumber(metric.exit_close_price)}` }}</small><small v-if="adjustmentNote(metric.adjustment_factor)" class="muted"><br />{{ adjustmentNote(metric.adjustment_factor) }}</small></td>
                   <td><span class="return-value" :class="returnTone(metric.direction_return_ratio)">{{ formatPercent(metric.direction_return_ratio) }}</span></td>
+                  <td><span class="return-value" :class="returnTone(metric.benchmark_return_ratio)">{{ formatPercent(metric.benchmark_return_ratio) }}</span></td>
+                  <td><span class="return-value" :class="returnTone(metric.excess_return_ratio)">{{ formatPercent(metric.excess_return_ratio) }}</span></td>
                   <td><span class="return-value positive">{{ formatPercent(metric.max_favorable_return_ratio) }}</span></td>
                   <td><span class="return-value negative">{{ formatPercent(metric.max_adverse_return_ratio) }}</span></td>
                   <td><span class="return-value negative">{{ formatPercent(metric.max_drawdown_ratio) }}</span></td>

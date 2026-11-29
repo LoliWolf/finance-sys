@@ -24,9 +24,10 @@ func (*RecommendationEventWindowMetricDML) UpsertBatch(ctx context.Context, db *
 		DoUpdates: clause.AssignmentColumns([]string{
 			"blogger_id", "security_master_id", "ts_code", "symbol", "security_name", "asset_type", "market", "industry", "sector_type",
 			"direction", "recommend_date", "status", "reason_code", "reason_message", "base_date", "base_close_price",
-			"entry_date", "entry_price", "exit_date", "exit_close_price", "expected_quote_count", "actual_quote_count",
+			"entry_date", "entry_price", "exit_date", "exit_close_price", "adjustment_factor", "expected_quote_count", "actual_quote_count",
 			"missing_quote_count", "raw_return_ratio", "direction_return_ratio", "max_favorable_return_ratio",
 			"max_adverse_return_ratio", "max_drawdown_ratio", "win_flag", "best_trade_date", "worst_trade_date",
+			"benchmark_ts_code", "benchmark_return_ratio", "excess_return_ratio",
 			"evaluation_run_id", "calc_version", "config_version", "calculated_at", "updated_at",
 		}),
 	}).CreateInBatches(models, 300).Error

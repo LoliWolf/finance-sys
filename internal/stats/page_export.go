@@ -54,6 +54,7 @@ type PageExportReport struct {
 	DataAsOf         *time.Time                     `json:"data_as_of"`
 	QuoteSource      string                         `json:"quote_source"`
 	CalcVersion      string                         `json:"calc_version"`
+	BenchmarkTSCode  string                         `json:"benchmark_ts_code"`
 	Filters          map[string]string              `json:"filters"`
 	MaxItems         int                            `json:"max_items"`
 	Dashboard        *BloggerRankingResponse        `json:"dashboard,omitempty"`
@@ -81,6 +82,9 @@ func (s *Service) PageExport(ctx context.Context, request PageExportRequest) (*P
 		filter := reader.normalizeFilter(request.Filter)
 		result := &PageExportReport{Kind: request.Kind, GeneratedAt: time.Now().UTC(), MaxItems: MaxPageExportItems,
 			QuoteSource: configuredQuoteSource(frozen), CalcVersion: configuredCalcVersion(frozen), Filters: recommendationExportFilters(filter)}
+		if cfg := frozen.Config(); cfg != nil {
+			result.BenchmarkTSCode = cfg.Evaluation.RecommendationPerformance.BenchmarkTSCode
+		}
 		result.Filters["window_days"] = fmt.Sprint(filter.WindowDays)
 		result.Filters["min_sample_count"] = fmt.Sprint(filter.MinSampleCount)
 		result.Filters["sort"] = filter.Sort

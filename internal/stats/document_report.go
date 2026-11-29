@@ -274,6 +274,7 @@ func (s *Service) DocumentReport(ctx context.Context, documentID int64) (*Docume
 	}
 
 	latestQuotes := make(map[string]db_model.StockDailyQuote, len(tsCodeSet))
+	adjustments := make(map[string]map[string]float64, len(tsCodeSet))
 	if dataAsOf != nil && len(tsCodeSet) > 0 {
 		tsCodes := make([]string, 0, len(tsCodeSet))
 		for tsCode := range tsCodeSet {
@@ -287,11 +288,25 @@ func (s *Service) DocumentReport(ctx context.Context, documentID int64) (*Docume
 		for _, quote := range quotes {
 			latestQuotes[quote.TSCode] = quote
 		}
+		firstEntry := make(map[string]time.Time, len(tsCodes))
+		for _, item := range recommendations {
+			source := currentSourceMetric(metricsByEvent[item.RecommendationEventID], windows, calcVersion)
+			if item.TSCode == "" || source == nil {
+				continue
+			}
+			if first, ok := firstEntry[item.TSCode]; !ok || source.EntryDate.Before(first) {
+				firstEntry[item.TSCode] = *source.EntryDate
+			}
+		}
+		adjustments, queryErr = s.adjustmentIndexes(ctx, quoteSource, firstEntry, *dataAsOf)
+		if queryErr != nil {
+			return nil, queryErr
+		}
 	}
 	winThreshold := configuredWinThreshold(s.runtime)
 	for index := range recommendations {
 		item := &recommendations[index]
-		item.Current = reportCurrentMetric(*item, dataAsOf, latestQuotes[item.TSCode], metricsByEvent[item.RecommendationEventID], windows, calcVersion, winThreshold)
+		item.Current = reportCurrentMetric(*item, dataAsOf, latestQuotes[item.TSCode], metricsByEvent[item.RecommendationEventID], windows, calcVersion, winThreshold, adjustments[item.TSCode])
 	}
 
 	summary, bloggers := aggregateDocumentReport(recommendations, windows)
@@ -435,7 +450,10 @@ func reportWindowMetric(window int, metric db_model.RecommendationEventWindowMet
 		EntryPrice:              metric.EntryPrice,
 		ExitDate:                metric.ExitDate,
 		ExitClosePrice:          metric.ExitClosePrice,
+		AdjustmentFactor:        metric.AdjustmentFactor,
 		DirectionReturnRatio:    metric.DirectionReturnRatio,
+		BenchmarkReturnRatio:    metric.BenchmarkReturnRatio,
+		ExcessReturnRatio:       metric.ExcessReturnRatio,
 		MaxFavorableReturnRatio: metric.MaxFavorableReturnRatio,
 		MaxAdverseReturnRatio:   metric.MaxAdverseReturnRatio,
 		MaxDrawdownRatio:        metric.MaxDrawdownRatio,
@@ -476,9 +494,9 @@ func fillRecommendationIdentityFromMetric(item *DocumentReportRecommendation, me
 	}
 }
 
-func reportCurrentMetric(item DocumentReportRecommendation, dataAsOf *time.Time, latestQuote db_model.StockDailyQuote, metrics map[int]db_model.RecommendationEventWindowMetric, windows []int, calcVersion string, winThreshold float64) DocumentReportCurrentMetric {
-	result := DocumentReportCurrentMetric{}
-	var sourceMetric *db_model.RecommendationEventWindowMetric
+// currentSourceMetric is the first configured window, in window order, whose
+// metric has an entry price under the current calculation version.
+func currentSourceMetric(metrics map[int]db_model.RecommendationEventWindowMetric, windows []int, calcVersion string) *db_model.RecommendationEventWindowMetric {
 	for _, window := range windows {
 		metric, ok := metrics[window]
 		if !ok || metric.EntryDate == nil || metric.EntryPrice == nil {
@@ -488,9 +506,33 @@ func reportCurrentMetric(item DocumentReportRecommendation, dataAsOf *time.Time,
 			continue
 		}
 		copy := metric
-		sourceMetric = &copy
-		break
+		return &copy
 	}
+	return nil
+}
+
+// adjustmentIndexes loads each security's cumulative ex-rights factor for
+// every session from its earliest entry date to dataAsOf, keyed by date.
+func (s *Service) adjustmentIndexes(ctx context.Context, quoteSource string, firstEntry map[string]time.Time, dataAsOf time.Time) (map[string]map[string]float64, error) {
+	result := make(map[string]map[string]float64, len(firstEntry))
+	for tsCode, from := range firstEntry {
+		bars, err := dal.StockDailyQuotes.QueryPriceBarsByTSCodeRange(ctx, s.db, tsCode, quoteSource, from, dataAsOf)
+		if err != nil {
+			return nil, err
+		}
+		factors := evaluation.CumulativeAdjustment(adjustmentQuotes(bars))
+		byDate := make(map[string]float64, len(bars))
+		for index, bar := range bars {
+			byDate[bar.TradeDate.UTC().Format(time.DateOnly)] = factors[index]
+		}
+		result[tsCode] = byDate
+	}
+	return result, nil
+}
+
+func reportCurrentMetric(item DocumentReportRecommendation, dataAsOf *time.Time, latestQuote db_model.StockDailyQuote, metrics map[int]db_model.RecommendationEventWindowMetric, windows []int, calcVersion string, winThreshold float64, adjustment map[string]float64) DocumentReportCurrentMetric {
+	result := DocumentReportCurrentMetric{}
+	sourceMetric := currentSourceMetric(metrics, windows, calcVersion)
 	if sourceMetric == nil {
 		if !item.RecommendDate.IsZero() && dataAsOf != nil && !item.RecommendDate.Before(*dataAsOf) {
 			result.Status = string(evaluation.StatusPending)
@@ -542,9 +584,20 @@ func reportCurrentMetric(item DocumentReportRecommendation, dataAsOf *time.Time,
 		result.ReasonMessage = "入场价或最新收盘价无效"
 		return result
 	}
-	directionReturn := latestClose/entryPrice - 1
+	entryFactor, entryKnown := adjustment[sourceMetric.EntryDate.UTC().Format(time.DateOnly)]
+	latestFactor, latestKnown := adjustment[latestDate.Format(time.DateOnly)]
+	if !entryKnown || !latestKnown || entryFactor <= 0 {
+		result.Status = string(evaluation.StatusIncomplete)
+		result.ReasonCode = "ADJUSTMENT_UNAVAILABLE"
+		result.ReasonMessage = "入场日至最新交易日的行情不连续，无法核对除权"
+		return result
+	}
+	factor := latestFactor / entryFactor
+	result.AdjustmentFactor = &factor
+	adjustedClose := latestClose * factor
+	directionReturn := adjustedClose/entryPrice - 1
 	if strings.EqualFold(item.Direction, string(domain.TradeDirectionShort)) {
-		directionReturn = entryPrice/latestClose - 1
+		directionReturn = entryPrice/adjustedClose - 1
 	} else if !strings.EqualFold(item.Direction, string(domain.TradeDirectionLong)) {
 		result.Status = string(evaluation.StatusUnsupported)
 		result.ReasonCode = "UNSUPPORTED_DIRECTION"
@@ -642,6 +695,7 @@ func addDocumentWindowMetric(values *aggregate, metric DocumentReportWindowMetri
 		if metric.MaxDrawdownRatio != nil {
 			values.drawdownTotal += *metric.MaxDrawdownRatio
 		}
+		addExcess(values, metric.ExcessReturnRatio, metric.BenchmarkReturnRatio)
 	case string(evaluation.StatusPending):
 		values.pendingCount++
 	default:
