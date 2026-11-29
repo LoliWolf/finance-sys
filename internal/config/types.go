@@ -327,29 +327,26 @@ func IsRankingSort(value string) bool {
 }
 
 type SchedulerConfig struct {
-	Enabled                        bool                                   `json:"enabled"`
-	PollIntervalMS                 int                                    `json:"poll_interval_ms"`
-	ClaimTimeoutMS                 int                                    `json:"claim_timeout_ms"`
-	SecurityMasterRefresh          DailyTaskScheduleConfig                `json:"security_master_refresh"`
-	StockDailyPreviousDay          DailyTaskScheduleConfig                `json:"stock_daily_previous_day"`
-	RecommendationEvaluationRecent RecommendationEvaluationScheduleConfig `json:"recommendation_evaluation_recent"`
-	OpenListDocumentIngestion      DailyTaskScheduleConfig                `json:"openlist_document_ingestion"`
-	XueqiuDocumentIngestion        DailyTaskScheduleConfig                `json:"xueqiu_document_ingestion"`
-	THSDocumentIngestion           DailyTaskScheduleConfig                `json:"ths_document_ingestion"`
-	EastmoneyDocumentIngestion     DailyTaskScheduleConfig                `json:"eastmoney_document_ingestion"`
-	ConsensusNotification          DailyTaskScheduleConfig                `json:"consensus_notification"`
-	TopBloggerNotification         DailyTaskScheduleConfig                `json:"top_blogger_notification"`
+	Enabled               bool                    `json:"enabled"`
+	PollIntervalMS        int                     `json:"poll_interval_ms"`
+	ClaimTimeoutMS        int                     `json:"claim_timeout_ms"`
+	SecurityMasterRefresh DailyTaskScheduleConfig `json:"security_master_refresh"`
+	StockDailyPreviousDay DailyTaskScheduleConfig `json:"stock_daily_previous_day"`
+	// RecommendationEvaluationRecent evaluates every recommendation that still
+	// has an unfinished window, whatever its recommend date.
+	RecommendationEvaluationRecent DailyTaskScheduleConfig `json:"recommendation_evaluation_recent"`
+	OpenListDocumentIngestion      DailyTaskScheduleConfig `json:"openlist_document_ingestion"`
+	XueqiuDocumentIngestion        DailyTaskScheduleConfig `json:"xueqiu_document_ingestion"`
+	THSDocumentIngestion           DailyTaskScheduleConfig `json:"ths_document_ingestion"`
+	EastmoneyDocumentIngestion     DailyTaskScheduleConfig `json:"eastmoney_document_ingestion"`
+	ConsensusNotification          DailyTaskScheduleConfig `json:"consensus_notification"`
+	TopBloggerNotification         DailyTaskScheduleConfig `json:"top_blogger_notification"`
 }
 
 type DailyTaskScheduleConfig struct {
 	Enabled bool `json:"enabled"`
 	Hour    int  `json:"hour"`
 	Minute  int  `json:"minute"`
-}
-
-type RecommendationEvaluationScheduleConfig struct {
-	DailyTaskScheduleConfig
-	LookbackDays int `json:"lookback_days"`
 }
 
 // NotificationsConfig pushes research digests to the self-hosted ntfy topic.

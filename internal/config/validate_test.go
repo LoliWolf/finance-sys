@@ -367,13 +367,10 @@ func TestValidateSchedulerRequiresEnabledWorkersAndValidSchedules(t *testing.T) 
 			Hour:    2,
 			Minute:  0,
 		},
-		RecommendationEvaluationRecent: config.RecommendationEvaluationScheduleConfig{
-			DailyTaskScheduleConfig: config.DailyTaskScheduleConfig{
-				Enabled: true,
-				Hour:    4,
-				Minute:  0,
-			},
-			LookbackDays: 90,
+		RecommendationEvaluationRecent: config.DailyTaskScheduleConfig{
+			Enabled: true,
+			Hour:    4,
+			Minute:  0,
 		},
 	}
 
