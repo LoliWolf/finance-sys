@@ -15,6 +15,10 @@ import { paginationItems } from '../utils/pagination'
 
 const router = useRouter()
 const windows = ref<number[]>([])
+const pageDescription = computed(() => {
+  const span = windows.value.length ? `后续第 ${windows.value.join('、')} 个交易日的涨跌` : '各评价窗口的涨跌'
+  return `每条推荐只出现一次，同时呈现股票、ETF 与板块指数${span}；尚未到期的窗口暂不展示结果。`
+})
 const pageSizeOptions = [20, 50, 100]
 const loading = ref(true)
 const error = ref('')
@@ -186,7 +190,7 @@ onBeforeUnmount(() => {
     <PageHeader
       eyebrow="Evidence ledger"
       title="逐条看见推荐，逐条接受检验。"
-		description="每条推荐只出现一次，同时呈现股票、ETF 与板块指数后续第 5、10、30、90 个交易日的涨跌；尚未到期的窗口暂不展示结果。"
+		:description="pageDescription"
     >
       <template #actions>
         <button class="button" type="button" :disabled="loading || exporting" @click="load()"><RefreshCw :size="15" />刷新</button>

@@ -1,1 +1,0 @@
-import{t as e}from"./client-D5LoYjeO.js";var t=null;function n(){return t||=e.performanceMeta().catch(e=>{throw t=null,e}),t}function r(e){return e?.benchmark_ts_code?e.benchmark_name||e.benchmark_ts_code:`基准`}export{n,r as t};
