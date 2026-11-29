@@ -485,6 +485,26 @@ CREATE TABLE `scheduled_task_runs` (
   KEY `idx_scheduled_task_runs_type_created` (`task_type`,`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+-- notification_deliveries: one row per pushed notification item. CONSENSUS
+-- rows are keyed by symbol and re-push after the cooldown; TOP_BLOGGER rows
+-- are keyed by the recommendation dedupe key and never re-push.
+CREATE TABLE `notification_deliveries` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `scheduled_task_run_id` bigint NOT NULL DEFAULT 0,
+  `channel` varchar(16) NOT NULL,
+  `kind` varchar(32) NOT NULL,
+  `item_key` varchar(128) NOT NULL,
+  `symbol` varchar(32) NOT NULL DEFAULT '',
+  `blogger_id` bigint NOT NULL DEFAULT 0,
+  `recommendation_event_id` bigint NOT NULL DEFAULT 0,
+  `blogger_count` int NOT NULL DEFAULT 0,
+  `message_id` varchar(64) NOT NULL DEFAULT '',
+  `created_at` timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  KEY `idx_notification_delivery_item` (`kind`,`item_key`,`created_at`),
+  KEY `idx_notification_delivery_run` (`scheduled_task_run_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 -- external_document_ingestions: per-source object journal used before and
 -- after documents.sha256 de-duplication. source_type and status are numeric
 -- domain enums; document_id remains nullable until the download is ingested.
@@ -543,6 +563,7 @@ CREATE TABLE `recommendation_event_window_metrics` (
   `entry_price` decimal(18,4) NULL DEFAULT NULL,
   `exit_date` date NULL DEFAULT NULL,
   `exit_close_price` decimal(18,4) NULL DEFAULT NULL,
+  `adjustment_factor` decimal(20,10) NULL DEFAULT NULL,
   `expected_quote_count` int NOT NULL DEFAULT 0,
   `actual_quote_count` int NOT NULL DEFAULT 0,
   `missing_quote_count` int NOT NULL DEFAULT 0,
@@ -554,6 +575,9 @@ CREATE TABLE `recommendation_event_window_metrics` (
   `win_flag` tinyint(1) NULL DEFAULT NULL,
   `best_trade_date` date NULL DEFAULT NULL,
   `worst_trade_date` date NULL DEFAULT NULL,
+  `benchmark_ts_code` varchar(16) NOT NULL DEFAULT '',
+  `benchmark_return_ratio` decimal(18,8) NULL DEFAULT NULL,
+  `excess_return_ratio` decimal(18,8) NULL DEFAULT NULL,
   `evaluation_run_id` bigint NOT NULL DEFAULT 0,
   `calc_version` varchar(64) NOT NULL,
   `config_version` bigint NOT NULL,

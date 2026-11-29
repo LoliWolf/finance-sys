@@ -516,3 +516,60 @@ func TestValidateEastmoneyDocumentSource(t *testing.T) {
 	cfg.Scheduler.EastmoneyDocumentIngestion.Enabled = false
 	require.NoError(t, config.Validate(&cfg))
 }
+
+func exampleConfig(t *testing.T) config.Config {
+	t.Helper()
+	raw, err := os.ReadFile("../../configs/example_nacos_config.json")
+	require.NoError(t, err)
+	var cfg config.Config
+	require.NoError(t, json.Unmarshal(raw, &cfg))
+	return cfg
+}
+
+func TestValidateNotificationsRequireNtfyAndSaneDigests(t *testing.T) {
+	cfg := exampleConfig(t)
+	cfg.Evaluation.Enabled = true
+	cfg.Evaluation.RecommendationPerformance.Enabled = true
+	cfg.Notifications.Ntfy = config.NtfyNotificationConfig{Enabled: true, BaseURL: "http://192.168.31.234:30012", Topic: "notify", RequestTimeoutMS: 15000, Priority: 3}
+	cfg.Notifications.Consensus = config.ConsensusNotificationConfig{Enabled: true, LookbackDays: 3, MinBloggers: 5, CooldownDays: 7, MaxItems: 15}
+	cfg.Notifications.TopBloggers = config.TopBloggerNotificationConfig{Enabled: true, WindowDays: 5, RankingLookbackDays: 30, TopN: 3, MinSampleCount: 10, RecommendationLookbackDays: 3, MaxItems: 30}
+	cfg.Scheduler.Enabled = true
+	cfg.Scheduler.ConsensusNotification = config.DailyTaskScheduleConfig{Enabled: true, Hour: 8, Minute: 30}
+	require.NoError(t, config.Validate(&cfg))
+
+	broken := cfg
+	broken.Notifications.Ntfy.Enabled = false
+	require.ErrorContains(t, config.Validate(&broken), "notifications.ntfy must be enabled when notifications.consensus is enabled")
+
+	broken = cfg
+	broken.Notifications.Ntfy.Topic = "no spaces"
+	require.ErrorContains(t, config.Validate(&broken), "notifications.ntfy.topic")
+
+	broken = cfg
+	broken.Notifications.TopBloggers.WindowDays = 4
+	require.ErrorContains(t, config.Validate(&broken), "notifications.top_bloggers.window_days must be one of")
+
+	broken = cfg
+	broken.Notifications.Consensus.Enabled = false
+	require.ErrorContains(t, config.Validate(&broken), "notifications.consensus must be enabled when scheduler.consensus_notification is enabled")
+}
+
+func TestValidateBenchmarkAndRankingSorts(t *testing.T) {
+	cfg := exampleConfig(t)
+	cfg.Evaluation.Enabled = true
+	cfg.Evaluation.RecommendationPerformance.Enabled = true
+	require.NoError(t, config.Validate(&cfg))
+
+	cfg.Evaluation.RecommendationPerformance.BenchmarkTSCode = "510300"
+	require.ErrorContains(t, config.Validate(&cfg), "benchmark_ts_code")
+
+	cfg.Evaluation.RecommendationPerformance.BenchmarkTSCode = ""
+	require.NoError(t, config.Validate(&cfg), "an empty benchmark disables excess returns")
+
+	for _, sort := range config.RankingSorts {
+		cfg.Evaluation.RecommendationPerformance.Ranking.DefaultSort = sort
+		require.NoError(t, config.Validate(&cfg), sort)
+	}
+	cfg.Evaluation.RecommendationPerformance.Ranking.DefaultSort = "win_rate_upper"
+	require.ErrorContains(t, config.Validate(&cfg), "default_sort is unsupported")
+}

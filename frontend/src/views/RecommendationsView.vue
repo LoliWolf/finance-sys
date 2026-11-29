@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ChevronLeft, ChevronRight, ClipboardList, Download, Filter, RefreshCw, Search, Target, UsersRound } from 'lucide-vue-next'
 import { api } from '../api/client'
+import { loadPerformanceMeta } from '../api/performanceMeta'
 import type { RecommendationExportReport as ExportReport, RecommendationLedgerItem, RecommendationLedgerList, RecommendationWindowReturn } from '../api/types'
 import RecommendationExportReport from '../components/RecommendationExportReport.vue'
 import { beginReportPrint } from '../utils/printReport'
@@ -13,7 +14,7 @@ import { assetTypeLabel, formatDate, formatNumber, formatPercent, returnTone, se
 import { paginationItems } from '../utils/pagination'
 
 const router = useRouter()
-const windows = [5, 10, 30, 90]
+const windows = ref<number[]>([])
 const pageSizeOptions = [20, 50, 100]
 const loading = ref(true)
 const error = ref('')
@@ -144,7 +145,7 @@ function visibleReturn(metric: RecommendationWindowReturn | undefined) {
 
 function metricTitle(item: RecommendationLedgerItem, metric: RecommendationWindowReturn | undefined, windowDays: number) {
 	if (!metric?.status) return `${windowDays} 个交易日窗口暂未生成`
-	if (metric.status === 'READY') return `第 ${windowDays} 个交易日${item.asset_type === 'SECTOR' ? '板块指数' : '标的'}涨跌幅`
+	if (metric.status === 'READY') return `第 ${windowDays} 个交易日${item.asset_type === 'SECTOR' ? '板块指数' : '标的'}涨跌幅（分红送转已复权）`
   if (metric.status === 'PENDING') return metric.reason_message || `${windowDays} 个交易日窗口尚未到期`
   return metric.reason_message || `${windowDays} 个交易日窗口暂不可评估`
 }
@@ -162,7 +163,16 @@ const pendingWindowCount = computed(() => data.value?.items.reduce(
   0,
 ) || 0)
 
-onMounted(() => load())
+onMounted(async () => {
+  try {
+    windows.value = (await loadPerformanceMeta()).windows
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '评价配置加载失败'
+    loading.value = false
+    return
+  }
+  await load()
+})
 onBeforeUnmount(() => {
   disposed = true
   exportAbort?.abort()

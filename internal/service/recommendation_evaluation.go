@@ -251,9 +251,13 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 	if err != nil {
 		return s.failRun(ctx, runID, "TRADING_DATE_QUERY_FAILED", err)
 	}
+	benchmark, err := s.loadBenchmark(ctx, runID, performanceConfig, minRecommendDate, latestMarketDate)
+	if err != nil {
+		return s.failRun(ctx, runID, "BENCHMARK_QUERY_FAILED", err)
+	}
 
 	securityCache := make(map[string]*db_model.SecurityMaster)
-	quoteCache := make(map[string][]db_model.StockDailyQuote)
+	quoteCache := make(map[string][]evaluation.Quote)
 	eventIDs := make([]int64, 0, len(events))
 	for _, event := range events {
 		eventIDs = append(eventIDs, event.ID)
@@ -294,7 +298,7 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 
 		existingByWindow := existingByEvent[event.ID]
 
-		var quotes []db_model.StockDailyQuote
+		var quotes []evaluation.Quote
 		if security != nil && evaluationSecuritySupported(*security, event.Direction) {
 			quotes, err = s.quotesForSecurity(ctx, security.TSCode, performanceConfig.QuoteSource, minRecommendDate, latestMarketDate, quoteCache)
 			if err != nil {
@@ -307,7 +311,7 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 				progress.windowMetrics++
 				continue
 			}
-			metric := buildEvaluationMetric(event, security, window, runID, performanceConfig, configVersion, quotes, tradingDates, latestMarketDate)
+			metric := buildEvaluationMetric(event, security, window, runID, performanceConfig, configVersion, quotes, tradingDates, latestMarketDate, benchmark)
 			pendingUpserts = append(pendingUpserts, metric)
 			progress.windowMetrics++
 			switch evaluation.Status(metric.Status) {
@@ -403,16 +407,52 @@ func (s *RecommendationEvaluationService) resolveEvaluationSecurity(ctx context.
 	return nil, nil
 }
 
-func (s *RecommendationEvaluationService) quotesForSecurity(ctx context.Context, tsCode string, source string, dateFrom time.Time, dateTo time.Time, cache map[string][]db_model.StockDailyQuote) ([]db_model.StockDailyQuote, error) {
+func (s *RecommendationEvaluationService) quotesForSecurity(ctx context.Context, tsCode string, source string, dateFrom time.Time, dateTo time.Time, cache map[string][]evaluation.Quote) ([]evaluation.Quote, error) {
 	if cached, ok := cache[tsCode]; ok {
 		return cached, nil
 	}
-	quotes, err := dal.StockDailyQuotes.QueryByTSCodeRange(ctx, s.db, tsCode, source, dateFrom, dateTo)
+	models, err := dal.StockDailyQuotes.QueryPriceBarsByTSCodeRange(ctx, s.db, tsCode, source, dateFrom, dateTo)
 	if err != nil {
 		return nil, err
 	}
+	quotes := evaluationQuotes(models)
 	cache[tsCode] = quotes
 	return quotes, nil
+}
+
+// loadBenchmark prices the configured benchmark once per run. A configured
+// benchmark without quotes is logged and leaves excess returns unavailable
+// rather than failing the evaluation of the recommendations themselves.
+func (s *RecommendationEvaluationService) loadBenchmark(ctx context.Context, runID int64, cfg config.RecommendationPerformanceConfig, dateFrom time.Time, dateTo time.Time) (*evaluation.Series, error) {
+	if cfg.BenchmarkTSCode == "" {
+		return nil, nil
+	}
+	models, err := dal.StockDailyQuotes.QueryPriceBarsByTSCodeRange(ctx, s.db, cfg.BenchmarkTSCode, cfg.QuoteSource, dateFrom, dateTo)
+	if err != nil {
+		return nil, err
+	}
+	if len(models) == 0 {
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "benchmark has no quotes; excess returns stay unavailable", "run_id", runID, "benchmark_ts_code", cfg.BenchmarkTSCode)
+		}
+		return nil, nil
+	}
+	return evaluation.NewSeries(evaluationQuotes(models)), nil
+}
+
+func evaluationQuotes(models []db_model.StockDailyQuote) []evaluation.Quote {
+	quotes := make([]evaluation.Quote, 0, len(models))
+	for _, quote := range models {
+		quotes = append(quotes, evaluation.Quote{
+			TradeDate: quote.TradeDate,
+			Open:      quote.OpenPrice,
+			High:      quote.HighPrice,
+			Low:       quote.LowPrice,
+			Close:     quote.ClosePrice,
+			PreClose:  quote.PreClosePrice,
+		})
+	}
+	return quotes
 }
 
 func (s *RecommendationEvaluationService) persistProgress(ctx context.Context, runID int64, progress evaluationProgress) error {
@@ -543,7 +583,7 @@ func evaluationFilterFromParams(params RecommendationEvaluationRunParams) (dal.R
 	return filter, nil
 }
 
-func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_model.SecurityMaster, window int, runID int64, cfg config.RecommendationPerformanceConfig, configVersion int64, quotes []db_model.StockDailyQuote, tradingDates []time.Time, latestMarketDate time.Time) db_model.RecommendationEventWindowMetric {
+func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_model.SecurityMaster, window int, runID int64, cfg config.RecommendationPerformanceConfig, configVersion int64, quotes []evaluation.Quote, tradingDates []time.Time, latestMarketDate time.Time, benchmark *evaluation.Series) db_model.RecommendationEventWindowMetric {
 	now := time.Now().UTC()
 	metric := db_model.RecommendationEventWindowMetric{
 		RecommendationEventID: event.ID,
@@ -582,25 +622,16 @@ func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_mode
 		return metric
 	}
 
-	evaluationQuotes := make([]evaluation.Quote, 0, len(quotes))
-	for _, quote := range quotes {
-		evaluationQuotes = append(evaluationQuotes, evaluation.Quote{
-			TradeDate: quote.TradeDate,
-			Open:      quote.OpenPrice,
-			High:      quote.HighPrice,
-			Low:       quote.LowPrice,
-			Close:     quote.ClosePrice,
-		})
-	}
 	result := evaluation.EvaluateWindow(evaluation.Input{
 		RecommendDate:         event.RecommendDate,
 		Direction:             event.Direction,
 		WindowDays:            window,
-		Quotes:                evaluationQuotes,
+		Quotes:                quotes,
 		MarketTradingDates:    tradingDates,
 		LatestMarketDate:      latestMarketDate,
 		WinThresholdRatio:     cfg.WinThresholdRatio,
 		MinQuoteCoverageRatio: cfg.MinQuoteCoverageRatio,
+		Benchmark:             benchmark,
 	})
 	metric.Status = string(result.Status)
 	metric.ReasonCode = result.ReasonCode
@@ -622,6 +653,14 @@ func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_mode
 	metric.WinFlag = result.WinFlag
 	metric.BestTradeDate = result.BestTradeDate
 	metric.WorstTradeDate = result.WorstTradeDate
+	metric.AdjustmentFactor = result.AdjustmentFactor
+	if benchmark != nil && result.Status == evaluation.StatusReady {
+		// Recorded even when the benchmark missed a session, so an empty excess
+		// return reads as "benchmark incomplete" rather than "not configured".
+		metric.BenchmarkTSCode = cfg.BenchmarkTSCode
+	}
+	metric.BenchmarkReturnRatio = result.BenchmarkReturnRatio
+	metric.ExcessReturnRatio = result.ExcessReturnRatio
 	return metric
 }
 

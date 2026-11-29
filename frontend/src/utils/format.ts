@@ -3,6 +3,18 @@ export function formatPercent(value: number | null | undefined, digits = 1) {
   return `${(value * 100).toFixed(digits)}%`
 }
 
+// A 95% interval such as "48%–75%"; "—" when it cannot be computed.
+export function formatInterval(lower: number | null | undefined, upper: number | null | undefined, digits = 0) {
+  if (lower === null || lower === undefined || upper === null || upper === undefined) return '—'
+  return `${formatPercent(lower, digits)}–${formatPercent(upper, digits)}`
+}
+
+// An ex-rights factor worth mentioning next to a raw price; 1 means none.
+export function adjustmentNote(factor: number | null | undefined) {
+  if (factor === null || factor === undefined || Math.abs(factor - 1) < 1e-6) return ''
+  return `含除权调整 ×${factor.toFixed(4)}`
+}
+
 export function formatNumber(value: number | null | undefined, digits = 2) {
   if (value === null || value === undefined || Number.isNaN(value)) return '—'
   return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: digits }).format(value)
@@ -59,4 +71,16 @@ export function marketLabel(value: string | null | undefined) {
 export function sectorTypeLabel(value: string | null | undefined) {
   const labels: Record<string, string> = { CONCEPT: '概念板块', INDUSTRY: '行业板块', REGION: '地域板块' }
   return labels[(value || '').toUpperCase()] || value || '板块指数'
+}
+
+export const rankingSortLabels: Record<string, string> = {
+  win_rate: '推荐胜率',
+  win_rate_lower: '胜率下限（95%）',
+  article_win_rate: '文章胜率',
+  avg_return: '平均收益',
+  excess_return: '平均超额',
+  beat_rate: '跑赢基准比例',
+  beat_rate_lower: '跑赢比例下限（95%）',
+  sample_count: '样本数',
+  performance_score: '综合分',
 }

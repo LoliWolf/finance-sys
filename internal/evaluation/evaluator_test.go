@@ -245,6 +245,130 @@ func TestEvaluateWindowRejectsInvalidOHLC(t *testing.T) {
 	require.Equal(t, evaluation.ReasonInvalidPrice, result.ReasonCode)
 }
 
+// A 10-for-4 bonus issue inside the window used to show up as a 25% loss.
+func TestEvaluateWindowAdjustsBonusSharesInsideWindow(t *testing.T) {
+	result := evaluation.EvaluateWindow(evaluation.Input{
+		RecommendDate: date("2026-01-02"),
+		Direction:     "LONG",
+		WindowDays:    2,
+		Quotes: []evaluation.Quote{
+			quoteWithPreClose("2026-01-02", 10, 10, 10, 10, 10),
+			quoteWithPreClose("2026-01-05", 10, 10.5, 9.8, 10, 10),
+			quoteWithPreClose("2026-01-06", 7.2, 7.6, 7.1, 7.5, 7.14),
+		},
+		MarketTradingDates: dates("2026-01-05", "2026-01-06"),
+		LatestMarketDate:   date("2026-01-06"),
+	})
+
+	factor := 10 / 7.14
+	require.Equal(t, evaluation.StatusReady, result.Status)
+	require.InDelta(t, 7.5, *result.ExitClosePrice, 0.000001, "the stored exit price stays the real market close")
+	require.InDelta(t, factor, *result.AdjustmentFactor, 0.000001)
+	require.InDelta(t, 7.5*factor/10-1, *result.RawReturnRatio, 0.000001)
+	require.InDelta(t, 7.5*factor/10-1, *result.DirectionReturnRatio, 0.000001)
+	require.InDelta(t, 7.6*factor/10-1, *result.MaxFavorableReturnRatio, 0.000001)
+	require.Equal(t, "2026-01-06", result.BestTradeDate.Format(time.DateOnly))
+	require.InDelta(t, -0.02, *result.MaxAdverseReturnRatio, 0.000001)
+	require.InDelta(t, 0, *result.MaxDrawdownRatio, 0.000001)
+	require.True(t, *result.WinFlag)
+	require.Nil(t, result.BenchmarkReturnRatio, "no benchmark was configured")
+	require.Nil(t, result.ExcessReturnRatio)
+}
+
+func TestEvaluateWindowWithoutCorporateActionKeepsFactorOne(t *testing.T) {
+	quotes := longQuotes()
+	for index := 1; index < len(quotes); index++ {
+		quotes[index].PreClose = quotes[index-1].Close
+	}
+	result := evaluation.EvaluateWindow(evaluation.Input{
+		RecommendDate:      date("2026-01-02"),
+		Direction:          "LONG",
+		WindowDays:         5,
+		Quotes:             quotes,
+		MarketTradingDates: dates("2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09"),
+		LatestMarketDate:   date("2026-01-09"),
+	})
+
+	require.Equal(t, evaluation.StatusReady, result.Status)
+	require.Equal(t, 1.0, *result.AdjustmentFactor)
+	require.InDelta(t, 0.2, *result.DirectionReturnRatio, 0.000001)
+}
+
+func TestEvaluateWindowExcessReturnOverBenchmark(t *testing.T) {
+	benchmark := evaluation.NewSeries([]evaluation.Quote{
+		quoteWithPreClose("2026-01-05", 4, 4.1, 3.9, 4.04, 4),
+		quoteWithPreClose("2026-01-06", 4.04, 4.1, 4, 4.08, 4.04),
+	})
+	long := evaluation.EvaluateWindow(evaluation.Input{
+		RecommendDate: date("2026-01-02"),
+		Direction:     "LONG",
+		WindowDays:    2,
+		Quotes: []evaluation.Quote{
+			quoteWithPreClose("2026-01-02", 10, 10, 10, 10, 10),
+			quoteWithPreClose("2026-01-05", 10, 10.5, 9.8, 10, 10),
+			quoteWithPreClose("2026-01-06", 7.2, 7.6, 7.1, 7.5, 7.14),
+		},
+		MarketTradingDates: dates("2026-01-05", "2026-01-06"),
+		LatestMarketDate:   date("2026-01-06"),
+		Benchmark:          benchmark,
+	})
+	require.InDelta(t, 0.02, *long.BenchmarkReturnRatio, 0.000001)
+	require.InDelta(t, 7.5*10/7.14/10-1-0.02, *long.ExcessReturnRatio, 0.000001)
+
+	falling := evaluation.NewSeries([]evaluation.Quote{
+		quoteWithPreClose("2026-01-05", 4, 4.1, 3.9, 3.9, 4),
+		quoteWithPreClose("2026-01-06", 3.9, 3.9, 3.7, 3.8, 3.9),
+	})
+	short := evaluation.EvaluateWindow(evaluation.Input{
+		RecommendDate: date("2026-01-02"),
+		Direction:     "SHORT",
+		WindowDays:    2,
+		Quotes: []evaluation.Quote{
+			quote("2026-01-02", 10, 10.4, 9.8, 10),
+			quote("2026-01-05", 10, 10.2, 9.2, 9.5),
+			quote("2026-01-06", 9.5, 9.7, 8.8, 9),
+		},
+		MarketTradingDates: dates("2026-01-05", "2026-01-06"),
+		LatestMarketDate:   date("2026-01-06"),
+		Benchmark:          falling,
+	})
+	require.InDelta(t, -0.05, *short.BenchmarkReturnRatio, 0.000001, "the benchmark return is reported long-only")
+	require.InDelta(t, (10.0/9.0-1)-(1/0.95-1), *short.ExcessReturnRatio, 0.000001, "a short is compared with shorting the benchmark")
+}
+
+func TestEvaluateWindowBenchmarkGapLeavesExcessUnavailable(t *testing.T) {
+	result := evaluation.EvaluateWindow(evaluation.Input{
+		RecommendDate:      date("2026-01-02"),
+		Direction:          "LONG",
+		WindowDays:         5,
+		Quotes:             longQuotes(),
+		MarketTradingDates: dates("2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09"),
+		LatestMarketDate:   date("2026-01-09"),
+		Benchmark: evaluation.NewSeries([]evaluation.Quote{
+			quote("2026-01-05", 4, 4.1, 3.9, 4),
+			quote("2026-01-06", 4, 4.1, 3.9, 4),
+			quote("2026-01-08", 4, 4.1, 3.9, 4),
+			quote("2026-01-09", 4, 4.1, 3.9, 4),
+		}),
+	})
+
+	require.Equal(t, evaluation.StatusReady, result.Status, "the recommendation itself is still evaluable")
+	require.InDelta(t, 0.2, *result.DirectionReturnRatio, 0.000001)
+	require.Nil(t, result.BenchmarkReturnRatio)
+	require.Nil(t, result.ExcessReturnRatio)
+}
+
+func TestCumulativeAdjustmentReanchorsAtAnySession(t *testing.T) {
+	factors := evaluation.CumulativeAdjustment([]evaluation.Quote{
+		quoteWithPreClose("2026-01-05", 10, 10, 10, 10, 0),
+		quoteWithPreClose("2026-01-06", 10, 10, 10, 10, 10),
+		quoteWithPreClose("2026-01-07", 9.5, 9.6, 9.4, 9.5, 9.5),
+		quoteWithPreClose("2026-01-08", 9.5, 9.6, 9.4, 9.5, 0),
+	})
+
+	require.Equal(t, []float64{1, 1, 10 / 9.5, 10 / 9.5}, factors, "an unknown reference close leaves the session unadjusted")
+}
+
 func longQuotes() []evaluation.Quote {
 	return []evaluation.Quote{
 		quote("2026-01-02", 9.8, 10.2, 9.7, 10),
@@ -258,6 +382,12 @@ func longQuotes() []evaluation.Quote {
 
 func quote(day string, open, high, low, close float64) evaluation.Quote {
 	return evaluation.Quote{TradeDate: date(day), Open: open, High: high, Low: low, Close: close}
+}
+
+func quoteWithPreClose(day string, open, high, low, close, preClose float64) evaluation.Quote {
+	result := quote(day, open, high, low, close)
+	result.PreClose = preClose
+	return result
 }
 
 func dates(values ...string) []time.Time {

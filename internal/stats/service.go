@@ -11,6 +11,7 @@ import (
 
 	"finance-sys/internal/config"
 	"finance-sys/internal/dal"
+	"finance-sys/internal/domain/db_model"
 	"finance-sys/internal/evaluation"
 
 	"gorm.io/gorm"
@@ -44,6 +45,8 @@ type metricRow struct {
 	MaxAdverseReturnRatio   *float64
 	MaxDrawdownRatio        *float64
 	WinFlag                 *bool
+	ExcessReturnRatio       *float64
+	BenchmarkReturnRatio    *float64
 }
 
 type recommendationLedgerMetricRow struct {
@@ -72,6 +75,10 @@ type aggregate struct {
 	adverseTotal    float64
 	drawdownTotal   float64
 	articles        map[articleKey]*articleTally
+	// excess holds READY samples whose benchmark window was complete.
+	excess           []float64
+	beatCount        int
+	benchmarkReturns []float64
 }
 
 func NewService(db *gorm.DB, runtime *config.Runtime) *Service {
@@ -145,6 +152,7 @@ func (s *Service) bloggerRankings(ctx context.Context, filter Filter, exportLimi
 			AverageWinRate:            ratio(overall.winCount, overall.evaluatedCount),
 			ArticleWinStats:           articleWinStats(overall),
 			AverageReturnRatio:        average(overall.returns),
+			BenchmarkStats:            benchmarkStats(overall),
 		},
 		Items: items,
 	}, nil
@@ -229,6 +237,7 @@ func (s *Service) BloggerTimeseries(ctx context.Context, bloggerID int64, filter
 			WinRate:         ratio(values.winCount, values.evaluatedCount),
 			ArticleWinStats: articleWinStats(*values),
 			AvgReturnRatio:  average(values.returns),
+			BenchmarkStats:  benchmarkStats(*values),
 		})
 	}
 	return &BloggerTimeseriesResponse{BloggerID: bloggerID, WindowDays: filter.WindowDays, Items: items}, nil
@@ -260,7 +269,8 @@ func (s *Service) recommendationPerformanceList(ctx context.Context, filter Filt
 		m.recommendation_event_id, m.blogger_id, b.name AS blogger_name, b.institution,
 			re.source_document_id, m.ts_code, m.symbol, m.security_name, m.asset_type, m.market, m.industry, m.sector_type,
 		m.direction, m.recommend_date, re.thesis, m.window_days, m.status, m.reason_code, m.reason_message,
-		m.entry_date, m.entry_price, m.exit_date, m.exit_close_price, m.direction_return_ratio,
+		m.entry_date, m.entry_price, m.exit_date, m.exit_close_price, m.adjustment_factor, m.direction_return_ratio,
+		m.benchmark_return_ratio, m.excess_return_ratio,
 		m.max_favorable_return_ratio, m.max_adverse_return_ratio, m.max_drawdown_ratio, m.win_flag`
 	query := tx.Select(selectSQL).
 		Order("m.recommend_date DESC, m.recommendation_event_id DESC").
@@ -427,6 +437,21 @@ func (s *Service) PriceSeries(ctx context.Context, eventID int64, daysBefore int
 			break
 		}
 	}
+	// Re-anchor the ex-rights adjustment at the entry session (the first one
+	// after the recommendation date) so the path matches the window metrics.
+	entryIndex := len(quotes) - 1
+	for index, quote := range quotes {
+		if quote.TradeDate.After(detail.Recommendation.RecommendDate) {
+			entryIndex = index
+			break
+		}
+	}
+	factors := evaluation.CumulativeAdjustment(adjustmentQuotes(quotes))
+	var anchorDate *time.Time
+	if entryIndex >= 0 {
+		value := quotes[entryIndex].TradeDate
+		anchorDate = &value
+	}
 	start := anchor - daysBefore
 	if start < 0 {
 		start = 0
@@ -437,13 +462,14 @@ func (s *Service) PriceSeries(ctx context.Context, eventID int64, daysBefore int
 	}
 	points := make([]PricePoint, 0, maxInt(end-start, 0))
 	if start < end {
-		for _, quote := range quotes[start:end] {
+		for offset, quote := range quotes[start:end] {
+			scale := factors[start+offset] / factors[entryIndex]
 			points = append(points, PricePoint{
 				TradeDate:  quote.TradeDate,
-				OpenPrice:  quote.OpenPrice,
-				HighPrice:  quote.HighPrice,
-				LowPrice:   quote.LowPrice,
-				ClosePrice: quote.ClosePrice,
+				OpenPrice:  round(quote.OpenPrice*scale, 4),
+				HighPrice:  round(quote.HighPrice*scale, 4),
+				LowPrice:   round(quote.LowPrice*scale, 4),
+				ClosePrice: round(quote.ClosePrice*scale, 4),
 				Volume:     quote.Volume,
 				PctChg:     quote.PctChg,
 			})
@@ -470,9 +496,19 @@ func (s *Service) PriceSeries(ctx context.Context, eventID int64, daysBefore int
 		TSCode:                tsCode,
 		SecurityName:          securityName,
 		RecommendDate:         recommendDate,
+		PriceAdjustment:       "EX_RIGHTS_ENTRY_ANCHORED",
+		AdjustmentAnchorDate:  anchorDate,
 		Items:                 points,
 		Markers:               markers,
 	}, nil
+}
+
+func adjustmentQuotes(quotes []db_model.StockDailyQuote) []evaluation.Quote {
+	result := make([]evaluation.Quote, 0, len(quotes))
+	for _, quote := range quotes {
+		result = append(result, evaluation.Quote{TradeDate: quote.TradeDate, Close: quote.ClosePrice, PreClose: quote.PreClosePrice})
+	}
+	return result
 }
 
 func (s *Service) SecurityRankings(ctx context.Context, filter Filter) (*SecurityRankingResponse, error) {
@@ -542,10 +578,12 @@ func (s *Service) securityRankings(ctx context.Context, filter Filter, exportLim
 			PendingCount:        entry.values.pendingCount,
 			WinCount:            entry.values.winCount,
 			WinRate:             ratio(entry.values.winCount, entry.values.evaluatedCount),
+			WinRateInterval:     winRateInterval(entry.values),
 			AvgReturnRatio:      average(entry.values.returns),
 			MedianReturnRatio:   median(entry.values.returns),
 			BestReturnRatio:     maxFloat(entry.values.returns),
 			WorstReturnRatio:    minFloat(entry.values.returns),
+			BenchmarkStats:      benchmarkStats(entry.values),
 		})
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -553,6 +591,14 @@ func (s *Service) securityRankings(ctx context.Context, filter Filter, exportLim
 		case "avg_return":
 			if items[i].AvgReturnRatio != items[j].AvgReturnRatio {
 				return items[i].AvgReturnRatio > items[j].AvgReturnRatio
+			}
+		case "excess_return":
+			if left, right := excessSortKey(items[i].BenchmarkStats), excessSortKey(items[j].BenchmarkStats); left != right {
+				return left > right
+			}
+		case "win_rate_lower":
+			if left, right := boundSortKey(items[i].WinRateLower), boundSortKey(items[j].WinRateLower); left != right {
+				return left > right
 			}
 		case "sample_count":
 			if items[i].EvaluatedCount != items[j].EvaluatedCount {
@@ -605,7 +651,8 @@ func (s *Service) metricRows(ctx context.Context, filter Filter) ([]metricRow, e
 			m.blogger_id, b.name AS blogger_name, b.institution,
 			m.security_master_id, m.ts_code, m.symbol, m.security_name, m.asset_type, m.market, m.industry, m.sector_type,
 			m.direction, m.recommend_date, m.window_days, m.status, m.direction_return_ratio,
-			m.max_favorable_return_ratio, m.max_adverse_return_ratio, m.max_drawdown_ratio, m.win_flag`).
+			m.max_favorable_return_ratio, m.max_adverse_return_ratio, m.max_drawdown_ratio, m.win_flag,
+			m.excess_return_ratio, m.benchmark_return_ratio`).
 		Joins("JOIN bloggers AS b ON b.id = m.blogger_id").
 		Joins("LEFT JOIN recommendation_events AS re ON re.id = m.recommendation_event_id")
 	tx = applyMetricFilters(tx, filter)
@@ -629,7 +676,14 @@ func applyMetricFilters(tx *gorm.DB, filter Filter) *gorm.DB {
 		tx = tx.Where("m.market = ?", strings.ToUpper(filter.Market))
 	}
 	if filter.AssetType != "" {
-		tx = tx.Where("m.asset_type = ?", strings.ToUpper(filter.AssetType))
+		assetType := strings.ToUpper(filter.AssetType)
+		if assetType == "A_SHARE" {
+			// Metrics copy the security master type STOCK, while recommendation
+			// events (and older metrics) say A_SHARE.
+			tx = tx.Where("m.asset_type IN ?", []string{"STOCK", "A_SHARE"})
+		} else {
+			tx = tx.Where("m.asset_type = ?", assetType)
+		}
 	}
 	if filter.Direction != "" {
 		tx = tx.Where("m.direction = ?", strings.ToUpper(filter.Direction))
@@ -766,6 +820,7 @@ func addMetric(values *aggregate, row metricRow) {
 		if row.MaxDrawdownRatio != nil {
 			values.drawdownTotal += *row.MaxDrawdownRatio
 		}
+		addExcess(values, row.ExcessReturnRatio, row.BenchmarkReturnRatio)
 	case evaluation.StatusPending:
 		values.pendingCount++
 	default:
@@ -784,6 +839,7 @@ func bloggerRankingItem(bloggerID int64, name string, institution string, values
 		IncompleteCount:            values.incompleteCount,
 		WinCount:                   values.winCount,
 		WinRate:                    ratio(values.winCount, values.evaluatedCount),
+		WinRateInterval:            winRateInterval(values),
 		ArticleWinStats:            articleWinStats(values),
 		AvgReturnRatio:             average(values.returns),
 		MedianReturnRatio:          median(values.returns),
@@ -793,6 +849,7 @@ func bloggerRankingItem(bloggerID int64, name string, institution string, values
 		AvgMaxAdverseReturnRatio:   safeDivide(values.adverseTotal, values.evaluatedCount),
 		AvgMaxDrawdownRatio:        safeDivide(values.drawdownTotal, values.evaluatedCount),
 		PerformanceScore:           performanceScore(values),
+		BenchmarkStats:             benchmarkStats(values),
 	}
 }
 
@@ -805,6 +862,7 @@ func windowSummary(window int, values aggregate) WindowSummary {
 		IncompleteCount:            values.incompleteCount,
 		WinCount:                   values.winCount,
 		WinRate:                    ratio(values.winCount, values.evaluatedCount),
+		WinRateInterval:            winRateInterval(values),
 		AvgReturnRatio:             average(values.returns),
 		MedianReturnRatio:          median(values.returns),
 		BestReturnRatio:            maxFloat(values.returns),
@@ -812,7 +870,68 @@ func windowSummary(window int, values aggregate) WindowSummary {
 		AvgMaxFavorableReturnRatio: safeDivide(values.favorableTotal, values.evaluatedCount),
 		AvgMaxAdverseReturnRatio:   safeDivide(values.adverseTotal, values.evaluatedCount),
 		AvgMaxDrawdownRatio:        safeDivide(values.drawdownTotal, values.evaluatedCount),
+		BenchmarkStats:             benchmarkStats(values),
 	}
+}
+
+// addExcess counts one READY sample against the benchmark; samples whose
+// benchmark window was incomplete carry no excess return and are skipped.
+func addExcess(values *aggregate, excess *float64, benchmark *float64) {
+	if excess == nil {
+		return
+	}
+	values.excess = append(values.excess, *excess)
+	if *excess > 0 {
+		values.beatCount++
+	}
+	if benchmark != nil {
+		values.benchmarkReturns = append(values.benchmarkReturns, *benchmark)
+	}
+}
+
+func winRateInterval(values aggregate) WinRateInterval {
+	lower, upper := wilsonInterval(values.winCount, values.evaluatedCount)
+	return WinRateInterval{WinRateLower: lower, WinRateUpper: upper}
+}
+
+func benchmarkStats(values aggregate) BenchmarkStats {
+	n := len(values.excess)
+	beatLower, beatUpper := wilsonInterval(values.beatCount, n)
+	excessLower, excessUpper := meanInterval(values.excess)
+	return BenchmarkStats{
+		ExcessSampleCount:       n,
+		BeatCount:               values.beatCount,
+		BeatRate:                ratio(values.beatCount, n),
+		BeatRateLower:           beatLower,
+		BeatRateUpper:           beatUpper,
+		AvgExcessReturnRatio:    average(values.excess),
+		MedianExcessReturnRatio: median(values.excess),
+		AvgExcessReturnLower:    excessLower,
+		AvgExcessReturnUpper:    excessUpper,
+		AvgBenchmarkReturnRatio: average(values.benchmarkReturns),
+	}
+}
+
+// boundSortKey sorts missing interval bounds after every real one.
+func boundSortKey(value *float64) float64 {
+	if value == nil {
+		return -1
+	}
+	return *value
+}
+
+func excessSortKey(values BenchmarkStats) float64 {
+	if values.ExcessSampleCount == 0 {
+		return math.Inf(-1)
+	}
+	return values.AvgExcessReturnRatio
+}
+
+func beatRateSortKey(values BenchmarkStats) float64 {
+	if values.ExcessSampleCount == 0 {
+		return -1
+	}
+	return values.BeatRate
 }
 
 // The score is intentionally deterministic and transparent: 60% win rate,
@@ -839,6 +958,22 @@ func sortBloggerRankings(items []BloggerRankingItem, field string) {
 		case "performance_score":
 			if items[i].PerformanceScore != items[j].PerformanceScore {
 				return items[i].PerformanceScore > items[j].PerformanceScore
+			}
+		case "win_rate_lower":
+			if left, right := boundSortKey(items[i].WinRateLower), boundSortKey(items[j].WinRateLower); left != right {
+				return left > right
+			}
+		case "beat_rate":
+			if left, right := beatRateSortKey(items[i].BenchmarkStats), beatRateSortKey(items[j].BenchmarkStats); left != right {
+				return left > right
+			}
+		case "beat_rate_lower":
+			if left, right := boundSortKey(items[i].BeatRateLower), boundSortKey(items[j].BeatRateLower); left != right {
+				return left > right
+			}
+		case "excess_return":
+			if left, right := excessSortKey(items[i].BenchmarkStats), excessSortKey(items[j].BenchmarkStats); left != right {
+				return left > right
 			}
 		case "article_win_rate":
 			if items[i].ArticleWinRate != items[j].ArticleWinRate {

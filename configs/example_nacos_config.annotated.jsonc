@@ -282,14 +282,18 @@
     "enabled": false,
     "recommendation_performance": {
       "enabled": false,
-      "windows": [5, 10, 30, 90],
+      // 1、2、3 日窗口服务“明天走”“断板就退”的短线推荐；1 日只是首个交易日收盘的盯市结果（A 股当日买入不能卖出）。
+      "windows": [1, 2, 3, 5, 10, 30, 90],
       "quote_source": "TUSHARE",
       "entry_price_rule": "NEXT_TRADE_OPEN",
       "base_price_rule": "RECOMMEND_DATE_CLOSE_OR_NEXT_CLOSE",
       "win_threshold_ratio": 0,
       // 以全市场交易日历锁定窗口边界；停牌不顺延，行情覆盖不足时标记为 INCOMPLETE。
       "min_quote_coverage_ratio": 1,
-      "calc_version": "rec-performance-v3-sector",
+      // 收益按交易所除权参考价（Tushare pre_close）在窗口内复权，分红送转不再被算成亏损；口径变化必须升级版本以触发重算。
+      "calc_version": "rec-performance-v4-adjusted",
+      // 同一入场至退出区间的基准收益，用于超额收益与跑赢比例；基准同样复权。留空则不计算超额。
+      "benchmark_ts_code": "510300.SH",
       "async_worker": {
         "enabled": false,
         "poll_interval_ms": 1000,
@@ -300,8 +304,9 @@
       "ranking": {
         "default_window_days": 30,
         "default_min_sample_count": 5,
-        // 可选 win_rate（推荐胜率）、article_win_rate（文章胜率）、avg_return、sample_count、performance_score。
-        "default_sort": "win_rate"
+        // 可选 win_rate（推荐胜率）、win_rate_lower（胜率 95% 置信下限，少量样本不再靠运气冲榜）、article_win_rate（文章胜率）、
+        // avg_return、excess_return（平均超额）、beat_rate（跑赢基准比例）、beat_rate_lower（跑赢比例置信下限）、sample_count、performance_score。
+        "default_sort": "win_rate_lower"
       }
     }
   },
@@ -353,6 +358,48 @@
       "enabled": false,
       "hour": 7,
       "minute": 0
+    },
+    "consensus_notification": {
+      // 北京时间每天 08:30 在独立 notify 通道推送多人共识；重启后当天仍会补发，推送台账保证不重复。
+      "enabled": false,
+      "hour": 8,
+      "minute": 30
+    },
+    "top_blogger_notification": {
+      // 与多人共识分开推送：高胜率博主的新推荐。
+      "enabled": false,
+      "hour": 8,
+      "minute": 30
+    }
+  },
+  "notifications": {
+    "ntfy": {
+      // 自建 ntfy 的 JSON 发布接口；直连不走代理。link_base_url 为控制台地址，留空则消息不带跳转链接。
+      "enabled": false,
+      "base_url": "http://127.0.0.1:30012",
+      "topic": "notify",
+      "link_base_url": "",
+      "request_timeout_ms": 15000,
+      "priority": 3
+    },
+    "consensus": {
+      // 近 lookback_days 个自然日（含当天）至少 min_bloggers 位不同博主看多的标的；推过的标的 cooldown_days 内不再推。
+      "enabled": false,
+      "lookback_days": 3,
+      "min_bloggers": 5,
+      "cooldown_days": 7,
+      "max_items": 15
+    },
+    "top_bloggers": {
+      // 按近 ranking_lookback_days 天推荐的 window_days 日胜率取前 top_n 位（至少 min_sample_count 条已评估样本），
+      // 推送其近 recommendation_lookback_days 天、尚未推过的看多推荐。
+      "enabled": false,
+      "window_days": 5,
+      "ranking_lookback_days": 30,
+      "top_n": 3,
+      "min_sample_count": 10,
+      "recommendation_lookback_days": 3,
+      "max_items": 30
     }
   },
   "trading": {

@@ -86,7 +86,10 @@ type DocumentReportWindowMetric struct {
 	EntryPrice              *float64   `json:"entry_price"`
 	ExitDate                *time.Time `json:"exit_date"`
 	ExitClosePrice          *float64   `json:"exit_close_price"`
+	AdjustmentFactor        *float64   `json:"adjustment_factor"`
 	DirectionReturnRatio    *float64   `json:"direction_return_ratio"`
+	BenchmarkReturnRatio    *float64   `json:"benchmark_return_ratio"`
+	ExcessReturnRatio       *float64   `json:"excess_return_ratio"`
 	MaxFavorableReturnRatio *float64   `json:"max_favorable_return_ratio"`
 	MaxAdverseReturnRatio   *float64   `json:"max_adverse_return_ratio"`
 	MaxDrawdownRatio        *float64   `json:"max_drawdown_ratio"`
@@ -100,15 +103,18 @@ type DocumentReportWindowMetric struct {
 }
 
 type DocumentReportCurrentMetric struct {
-	Status               string     `json:"status"`
-	ReasonCode           string     `json:"reason_code"`
-	ReasonMessage        string     `json:"reason_message"`
-	EntryDate            *time.Time `json:"entry_date"`
-	EntryPrice           *float64   `json:"entry_price"`
-	LatestTradeDate      *time.Time `json:"latest_trade_date"`
-	LatestClosePrice     *float64   `json:"latest_close_price"`
-	DirectionReturnRatio *float64   `json:"direction_return_ratio"`
-	WinFlag              *bool      `json:"win_flag"`
+	Status           string     `json:"status"`
+	ReasonCode       string     `json:"reason_code"`
+	ReasonMessage    string     `json:"reason_message"`
+	EntryDate        *time.Time `json:"entry_date"`
+	EntryPrice       *float64   `json:"entry_price"`
+	LatestTradeDate  *time.Time `json:"latest_trade_date"`
+	LatestClosePrice *float64   `json:"latest_close_price"`
+	// AdjustmentFactor is the ex-rights factor from entry to the latest close;
+	// the return uses LatestClosePrice multiplied by it.
+	AdjustmentFactor     *float64 `json:"adjustment_factor"`
+	DirectionReturnRatio *float64 `json:"direction_return_ratio"`
+	WinFlag              *bool    `json:"win_flag"`
 }
 
 type DocumentReportRecommendation struct {
@@ -203,6 +209,30 @@ type Overview struct {
 	AverageWinRate            float64 `json:"average_win_rate"`
 	ArticleWinStats
 	AverageReturnRatio float64 `json:"average_return_ratio"`
+	BenchmarkStats
+}
+
+// BenchmarkStats compares READY samples with the configured benchmark over
+// the same entry-to-exit window. Samples whose benchmark window was incomplete
+// are left out, so ExcessSampleCount can be below the evaluated count.
+type BenchmarkStats struct {
+	ExcessSampleCount       int      `json:"excess_sample_count"`
+	BeatCount               int      `json:"beat_count"`
+	BeatRate                float64  `json:"beat_rate"`
+	BeatRateLower           *float64 `json:"beat_rate_lower"`
+	BeatRateUpper           *float64 `json:"beat_rate_upper"`
+	AvgExcessReturnRatio    float64  `json:"avg_excess_return_ratio"`
+	MedianExcessReturnRatio float64  `json:"median_excess_return_ratio"`
+	AvgExcessReturnLower    *float64 `json:"avg_excess_return_lower"`
+	AvgExcessReturnUpper    *float64 `json:"avg_excess_return_upper"`
+	AvgBenchmarkReturnRatio float64  `json:"avg_benchmark_return_ratio"`
+}
+
+// WinRateInterval is the 95% Wilson interval of the recommendation win rate;
+// both bounds are nil without evaluated samples.
+type WinRateInterval struct {
+	WinRateLower *float64 `json:"win_rate_lower"`
+	WinRateUpper *float64 `json:"win_rate_upper"`
 }
 
 // ArticleWinStats is the article-level win rate. Each article is one blogger's
@@ -225,6 +255,7 @@ type BloggerRankingItem struct {
 	IncompleteCount int     `json:"incomplete_count"`
 	WinCount        int     `json:"win_count"`
 	WinRate         float64 `json:"win_rate"`
+	WinRateInterval
 	ArticleWinStats
 	AvgReturnRatio             float64 `json:"avg_return_ratio"`
 	MedianReturnRatio          float64 `json:"median_return_ratio"`
@@ -234,6 +265,7 @@ type BloggerRankingItem struct {
 	AvgMaxAdverseReturnRatio   float64 `json:"avg_max_adverse_return_ratio"`
 	AvgMaxDrawdownRatio        float64 `json:"avg_max_drawdown_ratio"`
 	PerformanceScore           float64 `json:"performance_score"`
+	BenchmarkStats
 }
 
 type BloggerRankingResponse struct {
@@ -245,13 +277,14 @@ type BloggerRankingResponse struct {
 }
 
 type WindowSummary struct {
-	WindowDays                 int     `json:"window_days"`
-	SampleCount                int     `json:"sample_count"`
-	EvaluatedCount             int     `json:"evaluated_count"`
-	PendingCount               int     `json:"pending_count"`
-	IncompleteCount            int     `json:"incomplete_count"`
-	WinCount                   int     `json:"win_count"`
-	WinRate                    float64 `json:"win_rate"`
+	WindowDays      int     `json:"window_days"`
+	SampleCount     int     `json:"sample_count"`
+	EvaluatedCount  int     `json:"evaluated_count"`
+	PendingCount    int     `json:"pending_count"`
+	IncompleteCount int     `json:"incomplete_count"`
+	WinCount        int     `json:"win_count"`
+	WinRate         float64 `json:"win_rate"`
+	WinRateInterval
 	AvgReturnRatio             float64 `json:"avg_return_ratio"`
 	MedianReturnRatio          float64 `json:"median_return_ratio"`
 	BestReturnRatio            float64 `json:"best_return_ratio"`
@@ -259,6 +292,7 @@ type WindowSummary struct {
 	AvgMaxFavorableReturnRatio float64 `json:"avg_max_favorable_return_ratio"`
 	AvgMaxAdverseReturnRatio   float64 `json:"avg_max_adverse_return_ratio"`
 	AvgMaxDrawdownRatio        float64 `json:"avg_max_drawdown_ratio"`
+	BenchmarkStats
 }
 
 // BloggerWindowSummary adds article-level statistics to a blogger's window
@@ -286,6 +320,7 @@ type TimeseriesPoint struct {
 	WinRate        float64 `json:"win_rate"`
 	ArticleWinStats
 	AvgReturnRatio float64 `json:"avg_return_ratio"`
+	BenchmarkStats
 }
 
 type BloggerTimeseriesResponse struct {
@@ -318,7 +353,10 @@ type RecommendationPerformanceItem struct {
 	EntryPrice              *float64   `json:"entry_price"`
 	ExitDate                *time.Time `json:"exit_date"`
 	ExitClosePrice          *float64   `json:"exit_close_price"`
+	AdjustmentFactor        *float64   `json:"adjustment_factor"`
 	DirectionReturnRatio    *float64   `json:"direction_return_ratio"`
+	BenchmarkReturnRatio    *float64   `json:"benchmark_return_ratio"`
+	ExcessReturnRatio       *float64   `json:"excess_return_ratio"`
 	MaxFavorableReturnRatio *float64   `json:"max_favorable_return_ratio"`
 	MaxAdverseReturnRatio   *float64   `json:"max_adverse_return_ratio"`
 	MaxDrawdownRatio        *float64   `json:"max_drawdown_ratio"`
@@ -413,12 +451,16 @@ type PriceMarker struct {
 }
 
 type PriceSeriesResponse struct {
-	RecommendationEventID int64         `json:"recommendation_event_id"`
-	TSCode                string        `json:"ts_code"`
-	SecurityName          string        `json:"security_name"`
-	RecommendDate         time.Time     `json:"recommend_date"`
-	Items                 []PricePoint  `json:"items"`
-	Markers               []PriceMarker `json:"markers"`
+	RecommendationEventID int64     `json:"recommendation_event_id"`
+	TSCode                string    `json:"ts_code"`
+	SecurityName          string    `json:"security_name"`
+	RecommendDate         time.Time `json:"recommend_date"`
+	// Prices are ex-rights adjusted and anchored at AdjustmentAnchorDate (the
+	// entry session), so they line up with the evaluation windows.
+	PriceAdjustment      string        `json:"price_adjustment"`
+	AdjustmentAnchorDate *time.Time    `json:"adjustment_anchor_date"`
+	Items                []PricePoint  `json:"items"`
+	Markers              []PriceMarker `json:"markers"`
 }
 
 type SecurityRankingItem struct {
@@ -437,13 +479,67 @@ type SecurityRankingItem struct {
 	PendingCount        int     `json:"pending_count"`
 	WinCount            int     `json:"win_count"`
 	WinRate             float64 `json:"win_rate"`
-	AvgReturnRatio      float64 `json:"avg_return_ratio"`
-	MedianReturnRatio   float64 `json:"median_return_ratio"`
-	BestReturnRatio     float64 `json:"best_return_ratio"`
-	WorstReturnRatio    float64 `json:"worst_return_ratio"`
+	WinRateInterval
+	AvgReturnRatio    float64 `json:"avg_return_ratio"`
+	MedianReturnRatio float64 `json:"median_return_ratio"`
+	BestReturnRatio   float64 `json:"best_return_ratio"`
+	WorstReturnRatio  float64 `json:"worst_return_ratio"`
+	BenchmarkStats
 }
 
 type SecurityRankingResponse struct {
 	WindowDays int                   `json:"window_days"`
 	Items      []SecurityRankingItem `json:"items"`
+}
+
+// PerformanceMeta tells the console which evaluation windows, ranking
+// defaults and benchmark are configured, so no page hard-codes them.
+type PerformanceMeta struct {
+	Windows               []int    `json:"windows"`
+	DefaultWindowDays     int      `json:"default_window_days"`
+	DefaultMinSampleCount int      `json:"default_min_sample_count"`
+	DefaultSort           string   `json:"default_sort"`
+	Sorts                 []string `json:"sorts"`
+	BenchmarkTSCode       string   `json:"benchmark_ts_code"`
+	BenchmarkName         string   `json:"benchmark_name"`
+	QuoteSource           string   `json:"quote_source"`
+	CalcVersion           string   `json:"calc_version"`
+}
+
+// RankingPersistencePeriod summarizes one blogger in one half of the test.
+type RankingPersistencePeriod struct {
+	EvaluatedCount       int      `json:"evaluated_count"`
+	WinRate              float64  `json:"win_rate"`
+	ExcessSampleCount    int      `json:"excess_sample_count"`
+	AvgExcessReturnRatio *float64 `json:"avg_excess_return_ratio"`
+}
+
+type RankingPersistenceBlogger struct {
+	BloggerID   int64                    `json:"blogger_id"`
+	BloggerName string                   `json:"blogger_name"`
+	Institution string                   `json:"institution"`
+	Before      RankingPersistencePeriod `json:"before"`
+	After       RankingPersistencePeriod `json:"after"`
+}
+
+// RankingPersistenceMetric asks whether ranking bloggers by Metric before
+// the split date predicts the same metric after it.
+type RankingPersistenceMetric struct {
+	Metric          string   `json:"metric"`
+	BloggerCount    int      `json:"blogger_count"`
+	RankCorrelation *float64 `json:"rank_correlation"`
+	// SignificanceThreshold is the |correlation| a 5% two-sided test needs.
+	SignificanceThreshold *float64 `json:"significance_threshold"`
+	TopThirdAfter         *float64 `json:"top_third_after"`
+	BottomThirdAfter      *float64 `json:"bottom_third_after"`
+}
+
+type RankingPersistenceResponse struct {
+	WindowDays     int                         `json:"window_days"`
+	SplitDate      string                      `json:"split_date"`
+	BeforeFrom     string                      `json:"before_from"`
+	AfterTo        string                      `json:"after_to"`
+	MinSampleCount int                         `json:"min_sample_count"`
+	Metrics        []RankingPersistenceMetric  `json:"metrics"`
+	Bloggers       []RankingPersistenceBlogger `json:"bloggers"`
 }

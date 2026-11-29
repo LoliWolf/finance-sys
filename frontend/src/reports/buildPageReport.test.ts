@@ -57,6 +57,23 @@ describe('portable page report builders',()=>{
     expect(dossier.sections[0].rows?.[0][3]).toBe('40.0%\n2 胜 / 5 可评估 / 6 篇')
     expect(dossier.sections[2].columns?.[5]).toBe('文章胜率 / 篇数')
   })
+  it('appends benchmark columns without moving existing ones',()=>{
+    const source=snapshot('dashboard')
+    source.benchmark_ts_code='510300.SH'
+    // Copies: the fixture objects are shared between snapshots.
+    source.dashboard={...source.dashboard!,overview:{...source.dashboard!.overview,excess_sample_count:9,beat_rate:1/3,avg_excess_return_ratio:-0.012},items:[{...source.dashboard!.items[0],evaluated_count:9,win_rate:0.5,win_rate_lower:0.21,win_rate_upper:0.79,excess_sample_count:9,beat_count:3,beat_rate:1/3,beat_rate_lower:0.12,beat_rate_upper:0.65,avg_excess_return_ratio:-0.012}]}
+    const report=buildPageReport(source)
+    expect(report.meta).toContain('超额基准 510300.SH')
+    expect(report.metrics.find(m=>m.label==='平均超额收益')?.value).toBe('-1.2%')
+    const ranking=report.sections[1]
+    expect(ranking.columns?.slice(-3)).toEqual(['胜率 95% 区间','跑赢基准 / 区间','平均超额'])
+    expect(ranking.rows?.[0].slice(-3)).toEqual(['21%–79%','33.3%\n12%–65%','-1.2%'])
+    expect(ranking.columns?.[4]).toBe('推荐胜率')
+    expect(report.statements.join('')).toContain('除权参考价复权')
+
+    const empty=buildPageReport(snapshot('dashboard'))
+    expect(empty.sections[1].rows?.[0].slice(-3)).toEqual(['—','—','—'])
+  })
   it('keeps full thesis and direction-return semantics',()=>{
     const source=snapshot('blogger'),report=buildPageReport(source)
     const rows=report.sections.at(-1)?.rows

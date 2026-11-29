@@ -1,0 +1,254 @@
+//go:build cgo
+
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"finance-sys/internal/config"
+	"finance-sys/internal/domain/db_model"
+	"finance-sys/internal/ntfy"
+	"finance-sys/internal/stats"
+
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type fakeNotificationStats struct {
+	consensus       []stats.ConsensusCandidate
+	consensusFrom   time.Time
+	ranking         []stats.BloggerRankingItem
+	rankingFilter   stats.Filter
+	recommendations []stats.RecentRecommendation
+}
+
+func (f *fakeNotificationStats) BloggerRankings(_ context.Context, filter stats.Filter) (*stats.BloggerRankingResponse, error) {
+	f.rankingFilter = filter
+	return &stats.BloggerRankingResponse{Items: f.ranking}, nil
+}
+
+func (f *fakeNotificationStats) ConsensusCandidates(_ context.Context, from time.Time, _ time.Time, _ int) ([]stats.ConsensusCandidate, error) {
+	f.consensusFrom = from
+	return f.consensus, nil
+}
+
+func (f *fakeNotificationStats) RecentRecommendations(_ context.Context, _ []int64, _ time.Time, _ string) ([]stats.RecentRecommendation, error) {
+	return f.recommendations, nil
+}
+
+type fakePublisher struct{ messages []ntfy.Message }
+
+func (f *fakePublisher) Publish(_ context.Context, _ string, _ time.Duration, message ntfy.Message) (string, error) {
+	f.messages = append(f.messages, message)
+	return fmt.Sprintf("msg-%d", len(f.messages)), nil
+}
+
+func notificationFixture(t *testing.T) (*NotificationService, *fakeNotificationStats, *fakePublisher, *gorm.DB, *time.Time) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.Exec(`CREATE TABLE notification_deliveries (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, scheduled_task_run_id INTEGER NOT NULL DEFAULT 0, channel TEXT NOT NULL,
+		kind TEXT NOT NULL, item_key TEXT NOT NULL, symbol TEXT NOT NULL DEFAULT '', blogger_id INTEGER NOT NULL DEFAULT 0,
+		recommendation_event_id INTEGER NOT NULL DEFAULT 0, blogger_count INTEGER NOT NULL DEFAULT 0,
+		message_id TEXT NOT NULL DEFAULT '', created_at DATETIME NOT NULL)`).Error)
+	cfg := &config.Config{}
+	cfg.Meta.Timezone = "Asia/Shanghai"
+	cfg.Notifications.Ntfy = config.NtfyNotificationConfig{Enabled: true, BaseURL: "http://ntfy.test", Topic: "notify", LinkBaseURL: "http://console.test/", RequestTimeoutMS: 1000, Priority: 3}
+	cfg.Notifications.Consensus = config.ConsensusNotificationConfig{Enabled: true, LookbackDays: 3, MinBloggers: 5, CooldownDays: 7, MaxItems: 15}
+	cfg.Notifications.TopBloggers = config.TopBloggerNotificationConfig{Enabled: true, WindowDays: 5, RankingLookbackDays: 30, TopN: 3, MinSampleCount: 10, RecommendationLookbackDays: 3, MaxItems: 30}
+	fakeStats, publisher := &fakeNotificationStats{}, &fakePublisher{}
+	service := NewNotificationService(db, config.NewRuntime(&config.Snapshot{Config: cfg}), fakeStats, publisher, nil)
+	now := time.Date(2026, time.November, 30, 8, 30, 0, 0, config.ChinaLocation)
+	service.now = func() time.Time { return now }
+	return service, fakeStats, publisher, db, &now
+}
+
+func TestConsensusDigestPushesEachSymbolOncePerCooldown(t *testing.T) {
+	service, fakeStats, publisher, db, now := notificationFixture(t)
+	latest := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	fakeStats.consensus = []stats.ConsensusCandidate{
+		{TSCode: "603256.SH", SecurityName: "宏和科技", AssetType: "A_SHARE", BloggerCount: 7, BloggerNames: []string{"甲", "乙", "丙", "丁"}, LatestRecommendDate: latest},
+		{TSCode: "BK1136.DC", SecurityName: "光通信模块", AssetType: "SECTOR", BloggerCount: 5, BloggerNames: []string{"甲", "乙"}, LatestRecommendDate: latest},
+	}
+	ctx := context.WithValue(context.Background(), scheduledTaskRunIDKey{}, int64(42))
+
+	first, err := service.Run(ctx, NotificationKindConsensus, false)
+	require.NoError(t, err)
+	require.True(t, first.Sent)
+	require.Equal(t, "2026-11-28", fakeStats.consensusFrom.Format(time.DateOnly), "a 3-day lookback includes today")
+	require.Len(t, publisher.messages, 1)
+	message := publisher.messages[0]
+	require.Equal(t, "多人共识 · 11月30日", message.Title)
+	require.Equal(t, "notify", message.Topic)
+	require.Equal(t, "http://console.test/securities", message.Click)
+	require.Contains(t, message.Message, "1. 宏和科技 603256.SH · 7 位：甲、乙、丙 等")
+	require.Contains(t, message.Message, "2. 光通信模块 BK1136.DC（板块） · 5 位：甲、乙")
+	var deliveries []db_model.NotificationDelivery
+	require.NoError(t, db.Order("id").Find(&deliveries).Error)
+	require.Len(t, deliveries, 2)
+	require.Equal(t, int64(42), deliveries[0].ScheduledTaskRunID)
+	require.Equal(t, "603256.SH", deliveries[0].ItemKey)
+	require.EqualValues(t, 7, deliveries[0].BloggerCount)
+	require.Equal(t, "msg-1", deliveries[0].MessageID)
+
+	again, err := service.Run(context.Background(), NotificationKindConsensus, false)
+	require.NoError(t, err)
+	require.False(t, again.Sent)
+	require.Equal(t, "NOTHING_NEW", again.SkipReason)
+	require.Len(t, publisher.messages, 1, "nothing new means no message")
+
+	*now = now.AddDate(0, 0, 8)
+	afterCooldown, err := service.Run(context.Background(), NotificationKindConsensus, false)
+	require.NoError(t, err)
+	require.True(t, afterCooldown.Sent)
+	require.Len(t, afterCooldown.Items, 2)
+}
+
+func TestConsensusDigestTruncatesAtMaxItemsAndKeepsTheRestPending(t *testing.T) {
+	service, fakeStats, publisher, db, _ := notificationFixture(t)
+	service.runtime.Config().Notifications.Consensus.MaxItems = 2
+	for index := 0; index < 5; index++ {
+		fakeStats.consensus = append(fakeStats.consensus, stats.ConsensusCandidate{TSCode: fmt.Sprintf("60000%d.SH", index), SecurityName: "标的", BloggerCount: 9 - index, BloggerNames: []string{"甲"}})
+	}
+	result, err := service.Run(context.Background(), NotificationKindConsensus, false)
+	require.NoError(t, err)
+	require.Len(t, result.Items, 2)
+	require.Equal(t, 3, result.TruncatedCount)
+	require.Contains(t, publisher.messages[0].Message, "…另有 3 只")
+	var count int64
+	require.NoError(t, db.Model(&db_model.NotificationDelivery{}).Count(&count).Error)
+	require.EqualValues(t, 2, count, "truncated symbols are not recorded and go out next time")
+}
+
+func TestMessageBodyStaysUnderNtfyLimit(t *testing.T) {
+	service, fakeStats, publisher, _, _ := notificationFixture(t)
+	service.runtime.Config().Notifications.Consensus.MaxItems = 50
+	long := strings.Repeat("超长的标的名称", 12)
+	for index := 0; index < 50; index++ {
+		fakeStats.consensus = append(fakeStats.consensus, stats.ConsensusCandidate{TSCode: fmt.Sprintf("%06d.SZ", index), SecurityName: long, BloggerCount: 60 - index, BloggerNames: []string{long, long, long}})
+	}
+	result, err := service.Run(context.Background(), NotificationKindConsensus, false)
+	require.NoError(t, err)
+	require.Greater(t, result.TruncatedCount, 0)
+	require.LessOrEqual(t, len(publisher.messages[0].Message), maxNotificationBodyBytes)
+	require.Equal(t, 50, len(result.Items)+result.TruncatedCount)
+}
+
+func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
+	service, fakeStats, publisher, db, _ := notificationFixture(t)
+	day := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	fakeStats.ranking = []stats.BloggerRankingItem{
+		{Rank: 1, BloggerID: 7, BloggerName: "超人一手投研", EvaluatedCount: 55, WinCount: 55, WinRate: 1, BenchmarkStats: stats.BenchmarkStats{ExcessSampleCount: 55, BeatRate: 0.87}},
+		{Rank: 2, BloggerID: 9, BloggerName: "老李炒股记2", EvaluatedCount: 34, WinCount: 29, WinRate: 29.0 / 34.0},
+	}
+	fakeStats.recommendations = []stats.RecentRecommendation{
+		{RecommendationEventID: 101, BloggerID: 7, DedupeKey: "k101", TSCode: "688836.SH", SecurityName: "宇树科技-W", RecommendDate: day, Thesis: "机器人调整期推荐组合成员之一，逢调整布局"},
+		{RecommendationEventID: 102, BloggerID: 7, DedupeKey: "k102", TSCode: "000700.SZ", SecurityName: "模塑科技", RecommendDate: day},
+	}
+
+	preview, err := service.Run(context.Background(), NotificationKindTopBlogger, true)
+	require.NoError(t, err)
+	require.False(t, preview.Sent)
+	require.Len(t, preview.Items, 2)
+	require.Empty(t, publisher.messages, "a dry run never publishes")
+	require.Equal(t, stats.Filter{WindowDays: 5, DateFrom: fakeStats.rankingFilter.DateFrom, DateTo: fakeStats.rankingFilter.DateTo, Direction: "LONG", MinSampleCount: 10, Sort: "win_rate", Limit: 3}, fakeStats.rankingFilter)
+	require.Equal(t, "2026-10-31", fakeStats.rankingFilter.DateFrom.Format(time.DateOnly))
+
+	result, err := service.Run(context.Background(), NotificationKindTopBlogger, false)
+	require.NoError(t, err)
+	require.True(t, result.Sent)
+	message := publisher.messages[0]
+	require.Equal(t, "高胜率博主新推荐 · 11月30日", message.Title)
+	require.Contains(t, message.Message, "1. 超人一手投研 · 胜率 100%（55/55） · 跑赢基准 87%")
+	require.Contains(t, message.Message, "  · 11-28 宇树科技-W 688836.SH：机器人调整期推荐组合成员之一，逢调整…")
+	require.Contains(t, message.Message, "2. 老李炒股记2 · 胜率 85%（29/34）\n  · 暂无新推荐")
+	require.Len(t, message.Actions, 2)
+	require.Equal(t, "http://console.test/bloggers/7", message.Actions[0].URL)
+	var keys []string
+	require.NoError(t, db.Model(&db_model.NotificationDelivery{}).Order("id").Pluck("item_key", &keys).Error)
+	require.Equal(t, []string{"k101", "k102"}, keys)
+
+	again, err := service.Run(context.Background(), NotificationKindTopBlogger, false)
+	require.NoError(t, err)
+	require.Equal(t, "NOTHING_NEW", again.SkipReason)
+	require.Len(t, publisher.messages, 1)
+}
+
+func TestNotificationSkipReasons(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Meta.Timezone = "Asia/Shanghai"
+	cfg.Scheduler.Enabled = true
+	cfg.Scheduler.ConsensusNotification = config.DailyTaskScheduleConfig{Enabled: true, Hour: 8, Minute: 30}
+	cfg.Notifications.Ntfy.Enabled = true
+	cfg.Notifications.Consensus.Enabled = true
+	now := time.Date(2026, time.November, 30, 15, 0, 0, 0, config.ChinaLocation)
+	scheduledAt := time.Date(2026, time.November, 30, 8, 30, 0, 0, config.ChinaLocation)
+	run := &db_model.ScheduledTaskRun{TaskKey: "2026-11-30", ScheduledAt: scheduledAt.UTC(), AttemptCount: 1, InputJSON: []byte(`{}`)}
+
+	reason, err := consensusNotificationSkipReason(run, cfg, now)
+	require.NoError(t, err)
+	require.Empty(t, reason, "a same-day catch-up still runs")
+
+	stale := *run
+	stale.TaskKey = "2026-11-29"
+	reason, err = consensusNotificationSkipReason(&stale, cfg, now)
+	require.NoError(t, err)
+	require.Equal(t, "OBSOLETE_CONSENSUS_NOTIFICATION_SCHEDULE", reason)
+
+	retried := *run
+	retried.AttemptCount = 2
+	reason, err = consensusNotificationSkipReason(&retried, cfg, now)
+	require.NoError(t, err)
+	require.Equal(t, "CONSENSUS_NOTIFICATION_ATTEMPT_ALREADY_STARTED", reason)
+
+	manual := *run
+	manual.TaskKey = "manual-20261130T070000.000000000Z"
+	manual.InputJSON, _ = json.Marshal(NotificationTaskInput{Manual: true})
+	cfg.Scheduler.ConsensusNotification.Enabled = false
+	reason, err = consensusNotificationSkipReason(&manual, cfg, now)
+	require.NoError(t, err)
+	require.Empty(t, reason, "manual runs ignore the schedule")
+
+	cfg.Notifications.Ntfy.Enabled = false
+	reason, err = consensusNotificationSkipReason(&manual, cfg, now)
+	require.NoError(t, err)
+	require.Equal(t, "CONSENSUS_NOTIFICATION_DISABLED", reason)
+}
+
+func TestNotificationDigestsEnqueueOncePerDayAfterTheirTime(t *testing.T) {
+	scheduler, tasks, cfg, _ := openListScheduleFixture(t)
+	cfg.Scheduler.OpenListDocumentIngestion.Enabled = false
+	cfg.Scheduler.ConsensusNotification = config.DailyTaskScheduleConfig{Enabled: true, Hour: 8, Minute: 30}
+	cfg.Scheduler.TopBloggerNotification = config.DailyTaskScheduleConfig{Enabled: true, Hour: 8, Minute: 30}
+	ctx := context.Background()
+	countRuns := func() int64 {
+		var count int64
+		require.NoError(t, tasks.db.Model(&db_model.ScheduledTaskRun{}).Count(&count).Error)
+		return count
+	}
+
+	require.NoError(t, scheduler.enqueueDueTasks(ctx, cfg, time.Date(2026, time.November, 30, 8, 29, 0, 0, config.ChinaLocation)))
+	require.Zero(t, countRuns(), "nothing before the digest time")
+
+	lateAfterRestart := time.Date(2026, time.November, 30, 14, 0, 0, 0, config.ChinaLocation)
+	require.NoError(t, scheduler.enqueueDueTasks(ctx, cfg, lateAfterRestart))
+	require.NoError(t, scheduler.enqueueDueTasks(ctx, cfg, lateAfterRestart.Add(time.Minute)))
+	var runs []db_model.ScheduledTaskRun
+	require.NoError(t, tasks.db.Order("task_type").Find(&runs).Error)
+	require.Len(t, runs, 2, "one run per digest per day")
+	require.EqualValues(t, 14, runs[0].TaskType)
+	require.EqualValues(t, 15, runs[1].TaskType)
+	require.Equal(t, "2026-11-30", runs[0].TaskKey)
+}

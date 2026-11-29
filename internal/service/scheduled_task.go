@@ -26,6 +26,15 @@ const (
 
 type ScheduledTaskHandler func(context.Context, json.RawMessage) (any, error)
 
+type scheduledTaskRunIDKey struct{}
+
+// ScheduledTaskRunIDFromContext returns the scheduled task run a handler is
+// executing, for handlers that link their own records back to the run.
+func ScheduledTaskRunIDFromContext(ctx context.Context) (int64, bool) {
+	id, ok := ctx.Value(scheduledTaskRunIDKey{}).(int64)
+	return id, ok
+}
+
 type ScheduledTaskService struct {
 	db       *gorm.DB
 	runtime  *config.Runtime
@@ -105,10 +114,12 @@ func (s *ScheduledTaskService) execute(ctx context.Context, run *db_model.Schedu
 	// Model-calling document sources decide right before running whether the
 	// run is still wanted (schedule changed, start window missed, retried).
 	skipCheck := map[domain.ScheduledTaskType]func(*db_model.ScheduledTaskRun, *config.Config, time.Time) (string, error){
-		domain.ScheduledTaskTypeOpenListDocuments:  openListScheduledRunSkipReason,
-		domain.ScheduledTaskTypeXueqiuDocuments:    xueqiuScheduledRunSkipReason,
-		domain.ScheduledTaskTypeTHSDocuments:       thsScheduledRunSkipReason,
-		domain.ScheduledTaskTypeEastmoneyDocuments: eastmoneyScheduledRunSkipReason,
+		domain.ScheduledTaskTypeOpenListDocuments:      openListScheduledRunSkipReason,
+		domain.ScheduledTaskTypeXueqiuDocuments:        xueqiuScheduledRunSkipReason,
+		domain.ScheduledTaskTypeTHSDocuments:           thsScheduledRunSkipReason,
+		domain.ScheduledTaskTypeEastmoneyDocuments:     eastmoneyScheduledRunSkipReason,
+		domain.ScheduledTaskTypeConsensusNotification:  consensusNotificationSkipReason,
+		domain.ScheduledTaskTypeTopBloggerNotification: topBloggerNotificationSkipReason,
 	}[taskType]
 	if skipCheck != nil {
 		if s.runtime == nil || s.runtime.Config() == nil {
@@ -126,7 +137,7 @@ func (s *ScheduledTaskService) execute(ctx context.Context, run *db_model.Schedu
 	if !ok {
 		return s.fail(ctx, run.ID, fmt.Errorf("no handler registered for scheduled task type %s", taskType))
 	}
-	output, err := handler(ctx, json.RawMessage(run.InputJSON))
+	output, err := handler(context.WithValue(ctx, scheduledTaskRunIDKey{}, run.ID), json.RawMessage(run.InputJSON))
 	if err != nil {
 		return s.fail(ctx, run.ID, err)
 	}

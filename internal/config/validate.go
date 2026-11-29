@@ -170,7 +170,16 @@ func Validate(cfg *Config) error {
 			validateDailySchedule("scheduler.ths_document_ingestion", cfg.Scheduler.THSDocumentIngestion, require)
 			require(cfg.ExternalDocuments.THS.Enabled, "external_documents.ths must be enabled when scheduler.ths_document_ingestion is enabled")
 		}
+		if cfg.Scheduler.ConsensusNotification.Enabled {
+			validateDailySchedule("scheduler.consensus_notification", cfg.Scheduler.ConsensusNotification, require)
+			require(cfg.Notifications.Consensus.Enabled, "notifications.consensus must be enabled when scheduler.consensus_notification is enabled")
+		}
+		if cfg.Scheduler.TopBloggerNotification.Enabled {
+			validateDailySchedule("scheduler.top_blogger_notification", cfg.Scheduler.TopBloggerNotification, require)
+			require(cfg.Notifications.TopBloggers.Enabled, "notifications.top_bloggers must be enabled when scheduler.top_blogger_notification is enabled")
+		}
 	}
+	validateNotifications(cfg, require)
 	if cfg.Trading.Enabled || strings.TrimSpace(cfg.Trading.Provider) != "" {
 		validateTrading(cfg.Trading, require)
 		if cfg.Trading.Scheduler.Enabled {
@@ -374,6 +383,49 @@ func validateDailySchedule(name string, cfg DailyTaskScheduleConfig, require fun
 	require(cfg.Minute >= 0 && cfg.Minute <= 59, name+".minute must be in [0,59]")
 }
 
+var (
+	ntfyTopicPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	tsCodePattern    = regexp.MustCompile(`^[0-9A-Z]{2,10}\.[A-Z]{2}$`)
+)
+
+func validateNotifications(cfg *Config, require func(bool, string)) {
+	ntfy := cfg.Notifications.Ntfy
+	if ntfy.Enabled {
+		baseURL := strings.TrimSpace(ntfy.BaseURL)
+		require(strings.HasPrefix(baseURL, "http://") || strings.HasPrefix(baseURL, "https://"), "notifications.ntfy.base_url must start with http:// or https:// when enabled")
+		require(ntfyTopicPattern.MatchString(ntfy.Topic), "notifications.ntfy.topic must be 1-64 letters, digits, - or _ when enabled")
+		if link := strings.TrimSpace(ntfy.LinkBaseURL); link != "" {
+			require(strings.HasPrefix(link, "http://") || strings.HasPrefix(link, "https://"), "notifications.ntfy.link_base_url must start with http:// or https:// when set")
+		}
+		require(ntfy.RequestTimeoutMS > 0 && ntfy.RequestTimeoutMS <= 60000, "notifications.ntfy.request_timeout_ms must be in (0,60000] when enabled")
+		require(ntfy.Priority >= 1 && ntfy.Priority <= 5, "notifications.ntfy.priority must be in [1,5] when enabled")
+	}
+	consensus := cfg.Notifications.Consensus
+	if consensus.Enabled {
+		require(ntfy.Enabled, "notifications.ntfy must be enabled when notifications.consensus is enabled")
+		require(consensus.LookbackDays >= 1 && consensus.LookbackDays <= 30, "notifications.consensus.lookback_days must be in [1,30] when enabled")
+		require(consensus.MinBloggers >= 2, "notifications.consensus.min_bloggers must be at least 2 when enabled")
+		require(consensus.CooldownDays >= 1, "notifications.consensus.cooldown_days must be positive when enabled")
+		require(consensus.MaxItems >= 1 && consensus.MaxItems <= 50, "notifications.consensus.max_items must be in [1,50] when enabled")
+	}
+	top := cfg.Notifications.TopBloggers
+	if top.Enabled {
+		require(ntfy.Enabled, "notifications.ntfy must be enabled when notifications.top_bloggers is enabled")
+		performance := cfg.Evaluation.RecommendationPerformance
+		require(cfg.Evaluation.Enabled && performance.Enabled, "evaluation.recommendation_performance must be enabled when notifications.top_bloggers is enabled")
+		windowConfigured := false
+		for _, window := range performance.Windows {
+			windowConfigured = windowConfigured || window == top.WindowDays
+		}
+		require(windowConfigured, "notifications.top_bloggers.window_days must be one of evaluation.recommendation_performance.windows")
+		require(top.RankingLookbackDays >= 1 && top.RankingLookbackDays <= 365, "notifications.top_bloggers.ranking_lookback_days must be in [1,365] when enabled")
+		require(top.TopN >= 1 && top.TopN <= 10, "notifications.top_bloggers.top_n must be in [1,10] when enabled")
+		require(top.MinSampleCount >= 1, "notifications.top_bloggers.min_sample_count must be positive when enabled")
+		require(top.RecommendationLookbackDays >= 1 && top.RecommendationLookbackDays <= 30, "notifications.top_bloggers.recommendation_lookback_days must be in [1,30] when enabled")
+		require(top.MaxItems >= 1 && top.MaxItems <= 100, "notifications.top_bloggers.max_items must be in [1,100] when enabled")
+	}
+}
+
 func validateOpenListDocumentSource(cfg OpenListDocumentSourceConfig, require func(bool, string)) {
 	baseURL := strings.TrimSpace(cfg.BaseURL)
 	require(strings.HasPrefix(baseURL, "http://") || strings.HasPrefix(baseURL, "https://"), "external_documents.openlist.base_url must start with http:// or https:// when enabled")
@@ -484,6 +536,9 @@ func validateRecommendationPerformance(cfg RecommendationPerformanceConfig, requ
 	require(cfg.WinThresholdRatio > -1 && cfg.WinThresholdRatio < 1, "evaluation.recommendation_performance.win_threshold_ratio must be in (-1,1)")
 	require(cfg.MinQuoteCoverageRatio > 0 && cfg.MinQuoteCoverageRatio <= 1, "evaluation.recommendation_performance.min_quote_coverage_ratio must be in (0,1]")
 	require(strings.TrimSpace(cfg.CalcVersion) != "", "evaluation.recommendation_performance.calc_version is required when enabled")
+	if cfg.BenchmarkTSCode != "" {
+		require(tsCodePattern.MatchString(cfg.BenchmarkTSCode), "evaluation.recommendation_performance.benchmark_ts_code must be an upper-case ts_code such as 510300.SH")
+	}
 	if cfg.AsyncWorker.Enabled {
 		require(cfg.AsyncWorker.PollIntervalMS > 0, "evaluation.recommendation_performance.async_worker.poll_interval_ms must be positive when enabled")
 		require(cfg.AsyncWorker.ClaimTimeoutMS > 0, "evaluation.recommendation_performance.async_worker.claim_timeout_ms must be positive when enabled")
@@ -493,13 +548,5 @@ func validateRecommendationPerformance(cfg RecommendationPerformanceConfig, requ
 	_, defaultWindowExists := seenWindows[cfg.Ranking.DefaultWindowDays]
 	require(defaultWindowExists, "evaluation.recommendation_performance.ranking.default_window_days must be present in windows")
 	require(cfg.Ranking.DefaultMinSampleCount >= 0, "evaluation.recommendation_performance.ranking.default_min_sample_count must be zero or positive")
-	allowedSorts := map[string]struct{}{
-		"win_rate":          {},
-		"article_win_rate":  {},
-		"avg_return":        {},
-		"sample_count":      {},
-		"performance_score": {},
-	}
-	_, sortAllowed := allowedSorts[cfg.Ranking.DefaultSort]
-	require(sortAllowed, "evaluation.recommendation_performance.ranking.default_sort is unsupported")
+	require(IsRankingSort(cfg.Ranking.DefaultSort), "evaluation.recommendation_performance.ranking.default_sort is unsupported")
 }

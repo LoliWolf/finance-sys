@@ -2,7 +2,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RecommendationsView from './RecommendationsView.vue'
 
-const mocks = vi.hoisted(() => ({ recommendations: vi.fn(), recommendationExport: vi.fn(), push: vi.fn() }))
+const mocks = vi.hoisted(() => ({ recommendations: vi.fn(), recommendationExport: vi.fn(), performanceMeta: vi.fn(), push: vi.fn() }))
 vi.mock('../api/client', () => ({ api: mocks }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 
@@ -22,6 +22,7 @@ describe('recommendation ledger export', () => {
   }
   beforeEach(() => {
     vi.resetAllMocks()
+    mocks.performanceMeta.mockResolvedValue({ windows: [5, 10, 30, 90], default_window_days: 30, default_min_sample_count: 5, default_sort: 'win_rate', sorts: ['win_rate'], benchmark_ts_code: '', benchmark_name: '', quote_source: 'TUSHARE', calc_version: 'v4' })
     document.title = '原页面标题'
     mocks.recommendations.mockResolvedValue({total:60,page:1,page_size:50,total_pages:2,items:Array.from({length:50},(_,i)=>item(i+1))})
     mocks.recommendationExport.mockResolvedValue(report())
