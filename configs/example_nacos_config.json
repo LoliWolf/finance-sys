@@ -316,7 +316,7 @@
       "enabled": false,
       "hour": 4,
       "minute": 0,
-      "lookback_days": 90
+      "lookback_days": 160
     },
     "openlist_document_ingestion": {
       "enabled": false,
