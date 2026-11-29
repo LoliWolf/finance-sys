@@ -16,11 +16,14 @@ import {
   X,
 } from 'lucide-vue-next'
 import { api } from '../api/client'
+import { loadPerformanceMeta } from '../api/performanceMeta'
 
 const route = useRoute()
 const mobileOpen = ref(false)
 const serviceOnline = ref(false)
 const checking = ref(true)
+const windows = ref<number[]>([])
+const windowsText = computed(() => (windows.value.length ? `${windows.value.join(' / ')} 个交易日窗口` : '固定交易日窗口'))
 
 const meta = computed(() => ({
   eyebrow: String(route.meta.eyebrow || 'Research intelligence'),
@@ -37,6 +40,13 @@ const navigation = [
 ]
 
 onMounted(async () => {
+  // The note only describes the method; when the meta call fails it keeps
+  // the generic wording and the pages surface the error themselves.
+  loadPerformanceMeta()
+    .then((performanceMeta) => {
+      windows.value = performanceMeta.windows
+    })
+    .catch(() => {})
   try {
     await api.health()
     serviceOnline.value = true
@@ -91,7 +101,7 @@ onMounted(async () => {
         <BookOpenCheck :size="18" />
         <div>
           <strong>确定性口径</strong>
-          <p>T+1 开盘入场，5 / 10 / 30 / 90 个交易日窗口。</p>
+          <p>T+1 开盘入场，{{ windowsText }}。</p>
         </div>
       </div>
 
