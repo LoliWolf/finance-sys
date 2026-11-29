@@ -70,18 +70,27 @@ type NotificationItem struct {
 	RecommendationEventID int64  `json:"recommendation_event_id,omitempty"`
 	RecommendDate         string `json:"recommend_date,omitempty"`
 	BloggerCount          int    `json:"blogger_count,omitempty"`
-	itemKey               string
+	// deliveries are the ledger rows recorded when the message goes out; a
+	// symbol a blogger repeated on several days is one line but many keys.
+	deliveries []deliveryKey
+}
+
+type deliveryKey struct {
+	itemKey string
+	eventID int64
 }
 
 type NotificationBlogger struct {
-	Rank           int      `json:"rank"`
-	BloggerID      int64    `json:"blogger_id"`
-	BloggerName    string   `json:"blogger_name"`
-	EvaluatedCount int      `json:"evaluated_count"`
-	WinCount       int      `json:"win_count"`
-	WinRate        float64  `json:"win_rate"`
-	BeatRate       *float64 `json:"beat_rate"`
-	NewCount       int      `json:"new_count"`
+	Rank                  int      `json:"rank"`
+	BloggerID             int64    `json:"blogger_id"`
+	BloggerName           string   `json:"blogger_name"`
+	EvaluatedCount        int      `json:"evaluated_count"`
+	WinCount              int      `json:"win_count"`
+	WinRate               float64  `json:"win_rate"`
+	EvaluatedArticleCount int      `json:"evaluated_article_count"`
+	BeatRate              *float64 `json:"beat_rate"`
+	// NewCount counts distinct new symbols, the unit the message lists.
+	NewCount int `json:"new_count"`
 }
 
 // NotificationResult is the run output; Items lists only what the message
@@ -141,18 +150,20 @@ func (s *NotificationService) Run(ctx context.Context, kind string, dryRun bool)
 	sentAt := s.now().UTC()
 	deliveries := make([]db_model.NotificationDelivery, 0, len(result.Items))
 	for _, item := range result.Items {
-		deliveries = append(deliveries, db_model.NotificationDelivery{
-			ScheduledTaskRunID:    runID,
-			Channel:               notificationChannelNtfy,
-			Kind:                  kind,
-			ItemKey:               item.itemKey,
-			Symbol:                item.Symbol,
-			BloggerID:             item.BloggerID,
-			RecommendationEventID: item.RecommendationEventID,
-			BloggerCount:          int32(item.BloggerCount),
-			MessageID:             messageID,
-			CreatedAt:             sentAt,
-		})
+		for _, key := range item.deliveries {
+			deliveries = append(deliveries, db_model.NotificationDelivery{
+				ScheduledTaskRunID:    runID,
+				Channel:               notificationChannelNtfy,
+				Kind:                  kind,
+				ItemKey:               key.itemKey,
+				Symbol:                item.Symbol,
+				BloggerID:             item.BloggerID,
+				RecommendationEventID: key.eventID,
+				BloggerCount:          int32(item.BloggerCount),
+				MessageID:             messageID,
+				CreatedAt:             sentAt,
+			})
+		}
 	}
 	if err := dal.NotificationDeliveries.CreateBatch(context.WithoutCancel(ctx), s.db, deliveries); err != nil {
 		// The message is out; without the ledger rows these items repeat next run.
@@ -199,7 +210,7 @@ func (s *NotificationService) consensusDigest(ctx context.Context, cfg *config.C
 		}
 		result.Items = append(result.Items, NotificationItem{
 			Symbol: candidate.TSCode, SecurityName: candidate.SecurityName, BloggerCount: candidate.BloggerCount,
-			RecommendDate: candidate.LatestRecommendDate.Format(time.DateOnly), itemKey: candidate.TSCode,
+			RecommendDate: candidate.LatestRecommendDate.Format(time.DateOnly), deliveries: []deliveryKey{{itemKey: candidate.TSCode}},
 		})
 	}
 	if result.TruncatedCount > 0 {
@@ -246,72 +257,117 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 	if err != nil {
 		return nil, err
 	}
-	pendingByBlogger := make(map[int64][]stats.RecentRecommendation, len(bloggerIDs))
-	pendingCount := 0
+	// Recommendations arrive newest first, so each symbol line shows the
+	// blogger's latest call and carries the earlier ones with it.
+	type symbolGroup struct {
+		item   NotificationItem
+		label  string
+		date   time.Time
+		thesis string
+	}
+	groupsByBlogger := make(map[int64][]*symbolGroup, len(bloggerIDs))
+	groupIndex := make(map[int64]map[string]*symbolGroup, len(bloggerIDs))
 	for _, recommendation := range recommendations {
 		if _, ok := delivered[recommendation.DedupeKey]; ok {
 			continue
 		}
-		pendingByBlogger[recommendation.BloggerID] = append(pendingByBlogger[recommendation.BloggerID], recommendation)
-		pendingCount++
+		symbol := strings.ToUpper(recommendation.TSCode)
+		if groupIndex[recommendation.BloggerID] == nil {
+			groupIndex[recommendation.BloggerID] = make(map[string]*symbolGroup)
+		}
+		group := groupIndex[recommendation.BloggerID][symbol]
+		if group == nil {
+			group = &symbolGroup{
+				item: NotificationItem{
+					Symbol: recommendation.TSCode, SecurityName: recommendation.SecurityName,
+					BloggerID: recommendation.BloggerID, RecommendationEventID: recommendation.RecommendationEventID,
+					RecommendDate: recommendation.RecommendDate.Format(time.DateOnly),
+				},
+				label:  securityLabel(recommendation.SecurityName, recommendation.TSCode, recommendation.AssetType),
+				date:   recommendation.RecommendDate,
+				thesis: strings.TrimSpace(recommendation.Thesis),
+			}
+			groupIndex[recommendation.BloggerID][symbol] = group
+			groupsByBlogger[recommendation.BloggerID] = append(groupsByBlogger[recommendation.BloggerID], group)
+		}
+		group.item.deliveries = append(group.item.deliveries, deliveryKey{itemKey: recommendation.DedupeKey, eventID: recommendation.RecommendationEventID})
 	}
+	pendingCount := 0
+	needs := make([]int, 0, len(ranking.Items))
 	for _, item := range ranking.Items {
 		blogger := NotificationBlogger{
 			Rank: item.Rank, BloggerID: item.BloggerID, BloggerName: item.BloggerName,
 			EvaluatedCount: item.EvaluatedCount, WinCount: item.WinCount, WinRate: item.WinRate,
-			NewCount: len(pendingByBlogger[item.BloggerID]),
+			EvaluatedArticleCount: item.EvaluatedArticleCount, NewCount: len(groupsByBlogger[item.BloggerID]),
 		}
 		if item.ExcessSampleCount > 0 {
 			beatRate := item.BeatRate
 			blogger.BeatRate = &beatRate
 		}
+		for _, group := range groupsByBlogger[item.BloggerID] {
+			group.item.BloggerName = item.BloggerName
+		}
 		result.Bloggers = append(result.Bloggers, blogger)
+		needs = append(needs, blogger.NewCount)
+		pendingCount += blogger.NewCount
 	}
 	if pendingCount == 0 {
 		result.SkipReason = "NOTHING_NEW"
 		return result, nil
 	}
-	body := newMessageBody(fmt.Sprintf("近 %d 天推荐的 %d 日胜率前 %d 位（至少 %d 条已评估样本）：", top.RankingLookbackDays, top.WindowDays, top.TopN, top.MinSampleCount))
-	full := false
-	for _, blogger := range result.Bloggers {
-		header := fmt.Sprintf("%d. %s · 胜率 %s（%d/%d）", blogger.Rank, blogger.BloggerName, percentText(blogger.WinRate), blogger.WinCount, blogger.EvaluatedCount)
-		if blogger.BeatRate != nil {
-			header += " · 跑赢基准 " + percentText(*blogger.BeatRate)
-		}
-		pending := pendingByBlogger[blogger.BloggerID]
-		if full || !body.add(header) {
-			full = true
-			result.TruncatedCount += len(pending)
-			continue
-		}
-		if len(pending) == 0 {
-			body.add("  · 暂无新推荐")
-			continue
-		}
-		for index, recommendation := range pending {
-			line := fmt.Sprintf("  · %s %s", recommendation.RecommendDate.Format("01-02"), securityLabel(recommendation.SecurityName, recommendation.TSCode, recommendation.AssetType))
-			if thesis := strings.TrimSpace(recommendation.Thesis); thesis != "" {
-				line += "：" + truncateRunes(thesis, 18)
+	intro := fmt.Sprintf("近 %d 天推荐的 %d 日胜率前 %d 位（至少 %d 条已评估样本）：", top.RankingLookbackDays, top.WindowDays, top.TopN, top.MinSampleCount)
+	render := func(shown []int) string {
+		lines := []string{intro}
+		for index, blogger := range result.Bloggers {
+			header := fmt.Sprintf("%d. %s · 胜率 %s（%d/%d，共 %d 篇）", blogger.Rank, blogger.BloggerName, percentText(blogger.WinRate), blogger.WinCount, blogger.EvaluatedCount, blogger.EvaluatedArticleCount)
+			if blogger.BeatRate != nil {
+				header += " · 跑赢基准 " + percentText(*blogger.BeatRate)
 			}
-			if full || len(result.Items) >= top.MaxItems || !body.add(line) {
-				full = true
-				result.TruncatedCount += len(pending) - index
-				break
+			lines = append(lines, header)
+			groups := groupsByBlogger[blogger.BloggerID]
+			if len(groups) == 0 {
+				lines = append(lines, "  · 暂无新推荐")
+				continue
 			}
-			result.Items = append(result.Items, NotificationItem{
-				Symbol: recommendation.TSCode, SecurityName: recommendation.SecurityName,
-				BloggerID: blogger.BloggerID, BloggerName: blogger.BloggerName,
-				RecommendationEventID: recommendation.RecommendationEventID,
-				RecommendDate:         recommendation.RecommendDate.Format(time.DateOnly),
-				itemKey:               recommendation.DedupeKey,
-			})
+			for _, group := range groups[:shown[index]] {
+				line := fmt.Sprintf("  · %s %s", group.date.Format("01-02"), group.label)
+				if group.thesis != "" {
+					line += "：" + truncateRunes(group.thesis, 18)
+				}
+				lines = append(lines, line)
+			}
+			if rest := len(groups) - shown[index]; rest > 0 {
+				lines = append(lines, fmt.Sprintf("  · …另有 %d 只，下次推送或在系统中查看", rest))
+			}
 		}
+		return strings.Join(lines, "\n")
 	}
-	if result.TruncatedCount > 0 {
-		body.footer(fmt.Sprintf("…另有 %d 条，下次推送或在系统中查看", result.TruncatedCount))
+	// Every ranked blogger keeps its header; when the body is too long the
+	// blogger showing the most lines gives one up.
+	shown := shareEvenly(needs, top.MaxItems)
+	text := render(shown)
+	for len(text) > maxNotificationBodyBytes {
+		largest := 0
+		for index := range shown {
+			if shown[index] > shown[largest] {
+				largest = index
+			}
+		}
+		if shown[largest] == 0 {
+			return nil, fmt.Errorf("top blogger digest headers alone exceed %d bytes", maxNotificationBodyBytes)
+		}
+		shown[largest]--
+		text = render(shown)
+	}
+	for index, blogger := range result.Bloggers {
+		groups := groupsByBlogger[blogger.BloggerID]
+		for _, group := range groups[:shown[index]] {
+			result.Items = append(result.Items, group.item)
+		}
+		result.TruncatedCount += len(groups) - shown[index]
 	}
 	result.Title = fmt.Sprintf("高胜率博主新推荐 · %d月%d日", now.Month(), now.Day())
-	result.Body = body.String()
+	result.Body = text
 	var actions []ntfy.Action
 	for _, blogger := range result.Bloggers {
 		if len(actions) == 3 {
@@ -321,6 +377,34 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 	}
 	result.message = s.message(cfg, result.Title, result.Body, []string{"trophy"}, "/", actions)
 	return result, nil
+}
+
+// shareEvenly splits total across needs: equal shares first, then whatever a
+// smaller need leaves unused goes to the others in order.
+func shareEvenly(needs []int, total int) []int {
+	shares := make([]int, len(needs))
+	for total > 0 {
+		open := 0
+		for index, need := range needs {
+			if shares[index] < need {
+				open++
+			}
+		}
+		if open == 0 {
+			break
+		}
+		step := max(total/open, 1)
+		for index, need := range needs {
+			if total == 0 {
+				break
+			}
+			if grant := min(step, need-shares[index], total); grant > 0 {
+				shares[index] += grant
+				total -= grant
+			}
+		}
+	}
+	return shares
 }
 
 // message resolves console-relative links against link_base_url; without it

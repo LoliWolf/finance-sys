@@ -329,11 +329,12 @@
       "minute": 0
     },
     "recommendation_evaluation_recent": {
-      // 每天 04:00 扫描最近 90 天推荐；READY 且版本未变化的指标会复用，未成熟窗口会重算。
+      // 每天 04:00 扫描最近 160 天推荐；READY 且版本未变化的指标会复用，未成熟窗口会重算。
+      // 回看期必须覆盖最长窗口的自然日跨度：90 个交易日跨春节最长约 143 个自然日，短于此 T90 永远不会被补完。
       "enabled": false,
       "hour": 4,
       "minute": 0,
-      "lookback_days": 90
+      "lookback_days": 160
     },
     "openlist_document_ingestion": {
       // 北京时间每天 05:00 仅启动一次；错过该分钟不在白天补跑，失败文件等次日扫描。

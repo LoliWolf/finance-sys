@@ -150,8 +150,8 @@ func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
 	service, fakeStats, publisher, db, _ := notificationFixture(t)
 	day := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
 	fakeStats.ranking = []stats.BloggerRankingItem{
-		{Rank: 1, BloggerID: 7, BloggerName: "超人一手投研", EvaluatedCount: 55, WinCount: 55, WinRate: 1, BenchmarkStats: stats.BenchmarkStats{ExcessSampleCount: 55, BeatRate: 0.87}},
-		{Rank: 2, BloggerID: 9, BloggerName: "老李炒股记2", EvaluatedCount: 34, WinCount: 29, WinRate: 29.0 / 34.0},
+		{Rank: 1, BloggerID: 7, BloggerName: "超人一手投研", EvaluatedCount: 55, WinCount: 55, WinRate: 1, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 1}, BenchmarkStats: stats.BenchmarkStats{ExcessSampleCount: 55, BeatRate: 0.87}},
+		{Rank: 2, BloggerID: 9, BloggerName: "老李炒股记2", EvaluatedCount: 34, WinCount: 29, WinRate: 29.0 / 34.0, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 3}},
 	}
 	fakeStats.recommendations = []stats.RecentRecommendation{
 		{RecommendationEventID: 101, BloggerID: 7, DedupeKey: "k101", TSCode: "688836.SH", SecurityName: "宇树科技-W", RecommendDate: day, Thesis: "机器人调整期推荐组合成员之一，逢调整布局"},
@@ -171,9 +171,9 @@ func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
 	require.True(t, result.Sent)
 	message := publisher.messages[0]
 	require.Equal(t, "高胜率博主新推荐 · 11月30日", message.Title)
-	require.Contains(t, message.Message, "1. 超人一手投研 · 胜率 100%（55/55） · 跑赢基准 87%")
+	require.Contains(t, message.Message, "1. 超人一手投研 · 胜率 100%（55/55，共 1 篇） · 跑赢基准 87%")
 	require.Contains(t, message.Message, "  · 11-28 宇树科技-W 688836.SH：机器人调整期推荐组合成员之一，逢调整…")
-	require.Contains(t, message.Message, "2. 老李炒股记2 · 胜率 85%（29/34）\n  · 暂无新推荐")
+	require.Contains(t, message.Message, "2. 老李炒股记2 · 胜率 85%（29/34，共 3 篇）\n  · 暂无新推荐")
 	require.Len(t, message.Actions, 2)
 	require.Equal(t, "http://console.test/bloggers/7", message.Actions[0].URL)
 	var keys []string
@@ -184,6 +184,75 @@ func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "NOTHING_NEW", again.SkipReason)
 	require.Len(t, publisher.messages, 1)
+}
+
+func TestTopBloggerDigestSharesItemsAndKeepsEveryHeader(t *testing.T) {
+	service, fakeStats, publisher, db, _ := notificationFixture(t)
+	day := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	fakeStats.ranking = []stats.BloggerRankingItem{
+		{Rank: 1, BloggerID: 1, BloggerName: "甲", EvaluatedCount: 55, WinCount: 55, WinRate: 1},
+		{Rank: 2, BloggerID: 2, BloggerName: "乙", EvaluatedCount: 20, WinCount: 16, WinRate: 0.8},
+		{Rank: 3, BloggerID: 3, BloggerName: "丙", EvaluatedCount: 10, WinCount: 7, WinRate: 0.7},
+	}
+	for index := 0; index < 40; index++ {
+		fakeStats.recommendations = append(fakeStats.recommendations, stats.RecentRecommendation{RecommendationEventID: int64(1000 + index), BloggerID: 1, DedupeKey: fmt.Sprintf("a%d", index), TSCode: fmt.Sprintf("%06d.SZ", index), RecommendDate: day})
+	}
+	for index := 0; index < 5; index++ {
+		fakeStats.recommendations = append(fakeStats.recommendations, stats.RecentRecommendation{RecommendationEventID: int64(2000 + index), BloggerID: 2, DedupeKey: fmt.Sprintf("b%d", index), TSCode: fmt.Sprintf("%06d.SH", 600000+index), RecommendDate: day})
+	}
+	// The same symbol two days running is one line and both calls are delivered.
+	fakeStats.recommendations = append(fakeStats.recommendations, stats.RecentRecommendation{RecommendationEventID: 2999, BloggerID: 2, DedupeKey: "b-repeat", TSCode: "600000.SH", RecommendDate: day.AddDate(0, 0, -1)})
+
+	result, err := service.Run(context.Background(), NotificationKindTopBlogger, false)
+	require.NoError(t, err)
+	require.Len(t, result.Items, 30)
+	require.Equal(t, 15, result.TruncatedCount)
+	require.Equal(t, []int{40, 5, 0}, []int{result.Bloggers[0].NewCount, result.Bloggers[1].NewCount, result.Bloggers[2].NewCount})
+	body := publisher.messages[0].Message
+	require.Contains(t, body, "1. 甲 · 胜率 100%（55/55，共 0 篇）")
+	require.Contains(t, body, "  · …另有 15 只，下次推送或在系统中查看\n2. 乙")
+	require.Contains(t, body, "3. 丙 · 胜率 70%（7/10，共 0 篇）\n  · 暂无新推荐")
+	require.Equal(t, 1, strings.Count(body, "600000.SH"))
+
+	var keys []string
+	require.NoError(t, db.Model(&db_model.NotificationDelivery{}).Where("blogger_id = ?", 2).Order("id").Pluck("item_key", &keys).Error)
+	require.Equal(t, []string{"b0", "b-repeat", "b1", "b2", "b3", "b4"}, keys)
+	var repeatEvent int64
+	require.NoError(t, db.Model(&db_model.NotificationDelivery{}).Where("item_key = ?", "b-repeat").Pluck("recommendation_event_id", &repeatEvent).Error)
+	require.Equal(t, int64(2999), repeatEvent)
+
+	next, err := service.Run(context.Background(), NotificationKindTopBlogger, true)
+	require.NoError(t, err)
+	require.Len(t, next.Items, 15, "the truncated symbols stay pending")
+}
+
+func TestTopBloggerDigestFitsTheBodyLimitWithEveryHeader(t *testing.T) {
+	service, fakeStats, publisher, _, _ := notificationFixture(t)
+	service.runtime.Config().Notifications.TopBloggers.MaxItems = 100
+	day := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	long := strings.Repeat("超长名称", 10)
+	for blogger := int64(1); blogger <= 3; blogger++ {
+		fakeStats.ranking = append(fakeStats.ranking, stats.BloggerRankingItem{Rank: int(blogger), BloggerID: blogger, BloggerName: fmt.Sprintf("博主%d", blogger), EvaluatedCount: 10, WinCount: 9, WinRate: 0.9})
+		for index := 0; index < 40; index++ {
+			fakeStats.recommendations = append(fakeStats.recommendations, stats.RecentRecommendation{RecommendationEventID: blogger*100 + int64(index), BloggerID: blogger, DedupeKey: fmt.Sprintf("%d-%d", blogger, index), TSCode: fmt.Sprintf("%06d.SZ", index), SecurityName: long, RecommendDate: day, Thesis: long})
+		}
+	}
+	result, err := service.Run(context.Background(), NotificationKindTopBlogger, false)
+	require.NoError(t, err)
+	body := publisher.messages[0].Message
+	require.LessOrEqual(t, len(body), maxNotificationBodyBytes)
+	for blogger := 1; blogger <= 3; blogger++ {
+		require.Contains(t, body, fmt.Sprintf("%d. 博主%d · ", blogger, blogger))
+	}
+	require.Equal(t, 120, len(result.Items)+result.TruncatedCount)
+	require.Greater(t, result.TruncatedCount, 0)
+}
+
+func TestShareEvenlyGivesUnusedSharesToOthers(t *testing.T) {
+	require.Equal(t, []int{30, 0, 0}, shareEvenly([]int{51, 0, 0}, 30))
+	require.Equal(t, []int{13, 12, 5}, shareEvenly([]int{51, 20, 5}, 30))
+	require.Equal(t, []int{2, 3, 1}, shareEvenly([]int{2, 3, 1}, 30))
+	require.Equal(t, []int{1, 1, 0}, shareEvenly([]int{5, 5, 5}, 2))
 }
 
 func TestNotificationSkipReasons(t *testing.T) {
