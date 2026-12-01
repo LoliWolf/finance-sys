@@ -833,6 +833,8 @@ func addMetric(values *aggregate, row metricRow) {
 }
 
 func bloggerRankingItem(bloggerID int64, name string, institution string, values aggregate) BloggerRankingItem {
+	articles := articleWinStats(values)
+	articleLower, articleUpper := wilsonInterval(articles.ArticleWinCount, articles.EvaluatedArticleCount)
 	return BloggerRankingItem{
 		BloggerID:                  bloggerID,
 		BloggerName:                name,
@@ -844,7 +846,8 @@ func bloggerRankingItem(bloggerID int64, name string, institution string, values
 		WinCount:                   values.winCount,
 		WinRate:                    ratio(values.winCount, values.evaluatedCount),
 		WinRateInterval:            winRateInterval(values),
-		ArticleWinStats:            articleWinStats(values),
+		ArticleWinStats:            articles,
+		ArticleWinRateInterval:     ArticleWinRateInterval{ArticleWinRateLower: articleLower, ArticleWinRateUpper: articleUpper},
 		AvgReturnRatio:             average(values.returns),
 		MedianReturnRatio:          median(values.returns),
 		BestReturnRatio:            maxFloat(values.returns),
@@ -982,6 +985,13 @@ func sortBloggerRankings(items []BloggerRankingItem, field string) {
 		case "article_win_rate":
 			if items[i].ArticleWinRate != items[j].ArticleWinRate {
 				return items[i].ArticleWinRate > items[j].ArticleWinRate
+			}
+			if items[i].EvaluatedArticleCount != items[j].EvaluatedArticleCount {
+				return items[i].EvaluatedArticleCount > items[j].EvaluatedArticleCount
+			}
+		case "article_win_rate_lower":
+			if left, right := boundSortKey(items[i].ArticleWinRateLower), boundSortKey(items[j].ArticleWinRateLower); left != right {
+				return left > right
 			}
 			if items[i].EvaluatedArticleCount != items[j].EvaluatedArticleCount {
 				return items[i].EvaluatedArticleCount > items[j].EvaluatedArticleCount

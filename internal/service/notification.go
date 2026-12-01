@@ -90,6 +90,7 @@ type NotificationBlogger struct {
 	EvaluatedArticleCount int      `json:"evaluated_article_count"`
 	ArticleWinCount       int      `json:"article_win_count"`
 	ArticleWinRate        float64  `json:"article_win_rate"`
+	ArticleWinRateLower   *float64 `json:"article_win_rate_lower"`
 	BeatRate              *float64 `json:"beat_rate"`
 	// NewCount counts distinct new symbols, the unit the message lists.
 	NewCount int `json:"new_count"`
@@ -230,12 +231,13 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 		return nil, fmt.Errorf("notifications.top_bloggers is disabled")
 	}
 	today := calendarDate(now)
-	rankingFrom := today.AddDate(0, 0, -top.RankingLookbackDays)
-	// Ranked by article win rate: one bulk post of many symbols counts as one
-	// article, so it cannot carry a blogger to the top on its own.
+	// Only articles dated in the last RankingLookbackDays days, today included,
+	// count. Ranked by the lower bound of the article win rate, so many
+	// winning articles beat a few: one bulk post counts as one article.
+	rankingFrom := today.AddDate(0, 0, -(top.RankingLookbackDays - 1))
 	ranking, err := s.stats.BloggerRankings(ctx, stats.Filter{
 		WindowDays: top.WindowDays, DateFrom: &rankingFrom, DateTo: &today, Direction: "LONG",
-		MinSampleCount: top.MinSampleCount, MinArticleCount: top.MinArticleCount, Sort: "article_win_rate", Limit: top.TopN,
+		MinSampleCount: top.MinSampleCount, MinArticleCount: top.MinArticleCount, Sort: "article_win_rate_lower", Limit: top.TopN,
 	})
 	if err != nil {
 		return nil, err
@@ -303,7 +305,7 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 			Rank: item.Rank, BloggerID: item.BloggerID, BloggerName: item.BloggerName,
 			EvaluatedCount: item.EvaluatedCount, WinCount: item.WinCount, WinRate: item.WinRate,
 			EvaluatedArticleCount: item.EvaluatedArticleCount, ArticleWinCount: item.ArticleWinCount, ArticleWinRate: item.ArticleWinRate,
-			NewCount: len(groupsByBlogger[item.BloggerID]),
+			ArticleWinRateLower: item.ArticleWinRateLower, NewCount: len(groupsByBlogger[item.BloggerID]),
 		}
 		if item.ExcessSampleCount > 0 {
 			beatRate := item.BeatRate
@@ -324,7 +326,7 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 	if top.MinSampleCount > 1 {
 		threshold += fmt.Sprintf("、%d 条已评估推荐", top.MinSampleCount)
 	}
-	intro := fmt.Sprintf("近 %d 天推荐的 %d 日文章胜率前 %d 位（%s）：", top.RankingLookbackDays, top.WindowDays, top.TopN, threshold)
+	intro := fmt.Sprintf("近 %d 天文章的 %d 日文章胜率前 %d 位（篇数多、胜率高者优先，%s）：", top.RankingLookbackDays, top.WindowDays, top.TopN, threshold)
 	render := func(shown []int) string {
 		lines := []string{intro}
 		for index, blogger := range result.Bloggers {
