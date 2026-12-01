@@ -116,7 +116,11 @@ func (s *Service) bloggerRankings(ctx context.Context, filter Filter, exportLimi
 		if entry.values.evaluatedCount < filter.MinSampleCount {
 			continue
 		}
-		items = append(items, bloggerRankingItem(bloggerID, entry.name, entry.institution, entry.values))
+		item := bloggerRankingItem(bloggerID, entry.name, entry.institution, entry.values)
+		if item.EvaluatedArticleCount < filter.MinArticleCount {
+			continue
+		}
+		items = append(items, item)
 	}
 	sortBloggerRankings(items, filter.Sort)
 	for index := range items {

@@ -420,6 +420,7 @@ func validateNotifications(cfg *Config, require func(bool, string)) {
 		require(top.RankingLookbackDays >= 1 && top.RankingLookbackDays <= 365, "notifications.top_bloggers.ranking_lookback_days must be in [1,365] when enabled")
 		require(top.TopN >= 1 && top.TopN <= 10, "notifications.top_bloggers.top_n must be in [1,10] when enabled")
 		require(top.MinSampleCount >= 1, "notifications.top_bloggers.min_sample_count must be positive when enabled")
+		require(top.MinArticleCount >= 1, "notifications.top_bloggers.min_article_count must be positive when enabled")
 		require(top.RecommendationLookbackDays >= 1 && top.RecommendationLookbackDays <= 30, "notifications.top_bloggers.recommendation_lookback_days must be in [1,30] when enabled")
 		require(top.MaxItems >= 1 && top.MaxItems <= 100, "notifications.top_bloggers.max_items must be in [1,100] when enabled")
 	}
