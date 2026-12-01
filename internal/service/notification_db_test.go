@@ -163,15 +163,15 @@ func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
 	require.False(t, preview.Sent)
 	require.Len(t, preview.Items, 2)
 	require.Empty(t, publisher.messages, "a dry run never publishes")
-	require.Equal(t, stats.Filter{WindowDays: 5, DateFrom: fakeStats.rankingFilter.DateFrom, DateTo: fakeStats.rankingFilter.DateTo, Direction: "LONG", MinSampleCount: 1, MinArticleCount: 3, Sort: "article_win_rate", Limit: 3}, fakeStats.rankingFilter)
-	require.Equal(t, "2026-10-31", fakeStats.rankingFilter.DateFrom.Format(time.DateOnly))
+	require.Equal(t, stats.Filter{WindowDays: 5, DateFrom: fakeStats.rankingFilter.DateFrom, DateTo: fakeStats.rankingFilter.DateTo, Direction: "LONG", MinSampleCount: 1, MinArticleCount: 3, Sort: "article_win_rate_lower", Limit: 3}, fakeStats.rankingFilter)
+	require.Equal(t, "2026-11-01", fakeStats.rankingFilter.DateFrom.Format(time.DateOnly), "30 days including today")
 
 	result, err := service.Run(context.Background(), NotificationKindTopBlogger, false)
 	require.NoError(t, err)
 	require.True(t, result.Sent)
 	message := publisher.messages[0]
 	require.Equal(t, "高胜率博主新推荐 · 11月30日", message.Title)
-	require.True(t, strings.HasPrefix(message.Message, "近 30 天推荐的 5 日文章胜率前 3 位（至少 3 篇已出结果的文章）：\n"), message.Message)
+	require.True(t, strings.HasPrefix(message.Message, "近 30 天文章的 5 日文章胜率前 3 位（篇数多、胜率高者优先，至少 3 篇已出结果的文章）：\n"), message.Message)
 	require.Contains(t, message.Message, "1. 超人一手投研 · 文章胜率 95%（18/19 篇） · 推荐胜率 95%（148/156） · 跑赢基准 87%")
 	require.Contains(t, message.Message, "  · 11-28 宇树科技-W 688836.SH：机器人调整期推荐组合成员之一，逢调整…")
 	require.Contains(t, message.Message, "2. 老李炒股记2 · 文章胜率 100%（3/3 篇） · 推荐胜率 85%（29/34）\n  · 暂无新推荐")
@@ -244,7 +244,7 @@ func TestTopBloggerDigestFitsTheBodyLimitWithEveryHeader(t *testing.T) {
 	require.NoError(t, err)
 	body := publisher.messages[0].Message
 	require.LessOrEqual(t, len(body), maxNotificationBodyBytes)
-	require.True(t, strings.HasPrefix(body, "近 30 天推荐的 5 日文章胜率前 3 位（至少 3 篇已出结果的文章、10 条已评估推荐）：\n"), "an extra sample floor is named in the intro")
+	require.True(t, strings.HasPrefix(body, "近 30 天文章的 5 日文章胜率前 3 位（篇数多、胜率高者优先，至少 3 篇已出结果的文章、10 条已评估推荐）：\n"), "an extra sample floor is named in the intro")
 	for blogger := 1; blogger <= 3; blogger++ {
 		require.Contains(t, body, fmt.Sprintf("%d. 博主%d · ", blogger, blogger))
 	}

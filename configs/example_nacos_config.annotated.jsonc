@@ -391,7 +391,8 @@
       "max_items": 15
     },
     "top_bloggers": {
-      // 按近 ranking_lookback_days 天推荐的 window_days 日“文章胜率”取前 top_n 位，推送其近 recommendation_lookback_days 天、尚未推过的看多推荐。
+      // 只统计近 ranking_lookback_days 天（含当天）的文章，按 window_days 日“文章胜率”的 95% 置信下限取前 top_n 位：篇数多且胜率高者优先
+      // （18/19 篇排在 3/3 篇之前），推送其近 recommendation_lookback_days 天、尚未推过的看多推荐。
       // 文章胜率：一篇文章里盈利的推荐多于亏损的即算胜；一篇列很多只标的的文章只算一篇，不能单靠一篇批量文章上榜。
       // min_article_count：至少多少篇已出结果的文章才参与排名（只算已有 window_days 日结果的文章，否则 1/1 就是 100%）。
       // min_sample_count：另加的已评估推荐条数下限；1 表示不另设，按推荐条数设门槛会偏向批量发帖的博主。

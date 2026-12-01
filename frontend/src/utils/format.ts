@@ -77,6 +77,7 @@ export const rankingSortLabels: Record<string, string> = {
   win_rate: '推荐胜率',
   win_rate_lower: '胜率下限（95%）',
   article_win_rate: '文章胜率',
+  article_win_rate_lower: '文章胜率下限（95%）',
   avg_return: '平均收益',
   excess_return: '平均超额',
   beat_rate: '跑赢基准比例',

@@ -313,8 +313,8 @@ type EvaluationRankingConfig struct {
 // sort by the lower bound of the 95% Wilson interval so a handful of lucky
 // samples cannot outrank a long record.
 var RankingSorts = []string{
-	"win_rate", "win_rate_lower", "article_win_rate", "avg_return", "excess_return",
-	"beat_rate", "beat_rate_lower", "sample_count", "performance_score",
+	"win_rate", "win_rate_lower", "article_win_rate", "article_win_rate_lower", "avg_return",
+	"excess_return", "beat_rate", "beat_rate_lower", "sample_count", "performance_score",
 }
 
 func IsRankingSort(value string) bool {

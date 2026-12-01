@@ -255,7 +255,7 @@ onMounted(initialize)
 
         <article class="panel span-12 ranking-panel">
           <header class="panel-header">
-            <div><h2>博主表现榜</h2><p>胜率下方是 95% 置信区间，样本越少区间越宽；“跑赢基准”和“超额”对比同一入场至退出区间的 {{ benchmarkName }}。文章胜率：一篇文章里盈利票多于亏损票记为胜；收益为 0 不计盈亏，盈亏持平不算胜但计入分母。</p></div>
+            <div><h2>博主表现榜</h2><p>胜率下方是 95% 置信区间，样本越少区间越宽；“跑赢基准”和“超额”对比同一入场至退出区间的 {{ benchmarkName }}。文章胜率：一篇文章里盈利票多于亏损票记为胜；收益为 0 不计盈亏，盈亏持平不算胜但计入分母。按“文章胜率下限”排序时，篇数多且胜率高的博主优先。</p></div>
             <div class="ranking-search">
               <div class="field"><div class="search-input"><Search :size="15" /><input v-model="bloggerSearch" type="search" placeholder="搜索博主名字" aria-label="搜索博主名字" data-testid="blogger-search" /></div></div>
               <span class="muted">{{ windowDays }} 个交易日</span>
@@ -276,7 +276,7 @@ onMounted(initialize)
                   <td><span class="return-value" :class="item.beat_rate >= .5 ? 'positive' : 'negative'">{{ formatPercent(item.excess_sample_count ? item.beat_rate : null) }}</span><br /><small class="muted">{{ formatInterval(item.beat_rate_lower, item.beat_rate_upper) }}</small></td>
                   <td><span class="return-value" :class="returnTone(item.excess_sample_count ? item.avg_excess_return_ratio : null)">{{ formatPercent(item.excess_sample_count ? item.avg_excess_return_ratio : null) }}</span></td>
                   <td>{{ item.evaluated_article_count }} <small class="muted">/ {{ item.article_count }}</small></td>
-                  <td><span class="return-value" :class="item.article_win_rate >= .5 ? 'positive' : 'negative'">{{ formatPercent(item.evaluated_article_count ? item.article_win_rate : null) }}</span></td>
+                  <td><span class="return-value" :class="item.article_win_rate >= .5 ? 'positive' : 'negative'">{{ formatPercent(item.evaluated_article_count ? item.article_win_rate : null) }}</span><br /><small class="muted">{{ formatInterval(item.article_win_rate_lower, item.article_win_rate_upper) }}</small></td>
                   <td><span class="return-value" :class="returnTone(item.avg_return_ratio)">{{ formatPercent(item.avg_return_ratio) }}</span></td>
                   <td><span class="return-value" :class="returnTone(item.median_return_ratio)">{{ formatPercent(item.median_return_ratio) }}</span></td>
                   <td><span class="return-value positive">{{ formatPercent(item.best_return_ratio) }}</span> <span class="muted">/</span> <span class="return-value negative">{{ formatPercent(item.worst_return_ratio) }}</span></td>

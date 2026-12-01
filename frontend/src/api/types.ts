@@ -28,6 +28,11 @@ export interface WinRateInterval {
   win_rate_upper: number | null
 }
 
+export interface ArticleWinRateInterval {
+  article_win_rate_lower: number | null
+  article_win_rate_upper: number | null
+}
+
 export interface Overview extends ArticleWinStats, BenchmarkStats {
   total_bloggers: number
   evaluated_recommendations: number
@@ -37,7 +42,7 @@ export interface Overview extends ArticleWinStats, BenchmarkStats {
   average_return_ratio: number
 }
 
-export interface BloggerRankingItem extends ArticleWinStats, BenchmarkStats, WinRateInterval {
+export interface BloggerRankingItem extends ArticleWinStats, BenchmarkStats, WinRateInterval, ArticleWinRateInterval {
   rank: number
   blogger_id: number
   blogger_name: string

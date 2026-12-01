@@ -238,6 +238,14 @@ type WinRateInterval struct {
 	WinRateUpper *float64 `json:"win_rate_upper"`
 }
 
+// ArticleWinRateInterval is the 95% Wilson interval of the article win rate.
+// Ranking by its lower bound puts many winning articles ahead of a few: 18
+// of 19 outranks 3 of 3.
+type ArticleWinRateInterval struct {
+	ArticleWinRateLower *float64 `json:"article_win_rate_lower"`
+	ArticleWinRateUpper *float64 `json:"article_win_rate_upper"`
+}
+
 // ArticleWinStats is the article-level win rate. Each article is one blogger's
 // recommendations inside one source document; see articleWinStats.
 type ArticleWinStats struct {
@@ -260,6 +268,7 @@ type BloggerRankingItem struct {
 	WinRate         float64 `json:"win_rate"`
 	WinRateInterval
 	ArticleWinStats
+	ArticleWinRateInterval
 	AvgReturnRatio             float64 `json:"avg_return_ratio"`
 	MedianReturnRatio          float64 `json:"median_return_ratio"`
 	BestReturnRatio            float64 `json:"best_return_ratio"`
