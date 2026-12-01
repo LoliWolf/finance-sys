@@ -88,6 +88,8 @@ type NotificationBlogger struct {
 	WinCount              int      `json:"win_count"`
 	WinRate               float64  `json:"win_rate"`
 	EvaluatedArticleCount int      `json:"evaluated_article_count"`
+	ArticleWinCount       int      `json:"article_win_count"`
+	ArticleWinRate        float64  `json:"article_win_rate"`
 	BeatRate              *float64 `json:"beat_rate"`
 	// NewCount counts distinct new symbols, the unit the message lists.
 	NewCount int `json:"new_count"`
@@ -229,9 +231,11 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 	}
 	today := calendarDate(now)
 	rankingFrom := today.AddDate(0, 0, -top.RankingLookbackDays)
+	// Ranked by article win rate: one bulk post of many symbols counts as one
+	// article, so it cannot carry a blogger to the top on its own.
 	ranking, err := s.stats.BloggerRankings(ctx, stats.Filter{
 		WindowDays: top.WindowDays, DateFrom: &rankingFrom, DateTo: &today, Direction: "LONG",
-		MinSampleCount: top.MinSampleCount, Sort: "win_rate", Limit: top.TopN,
+		MinSampleCount: top.MinSampleCount, MinArticleCount: top.MinArticleCount, Sort: "article_win_rate", Limit: top.TopN,
 	})
 	if err != nil {
 		return nil, err
@@ -298,7 +302,8 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 		blogger := NotificationBlogger{
 			Rank: item.Rank, BloggerID: item.BloggerID, BloggerName: item.BloggerName,
 			EvaluatedCount: item.EvaluatedCount, WinCount: item.WinCount, WinRate: item.WinRate,
-			EvaluatedArticleCount: item.EvaluatedArticleCount, NewCount: len(groupsByBlogger[item.BloggerID]),
+			EvaluatedArticleCount: item.EvaluatedArticleCount, ArticleWinCount: item.ArticleWinCount, ArticleWinRate: item.ArticleWinRate,
+			NewCount: len(groupsByBlogger[item.BloggerID]),
 		}
 		if item.ExcessSampleCount > 0 {
 			beatRate := item.BeatRate
@@ -315,11 +320,17 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 		result.SkipReason = "NOTHING_NEW"
 		return result, nil
 	}
-	intro := fmt.Sprintf("近 %d 天推荐的 %d 日胜率前 %d 位（至少 %d 条已评估样本）：", top.RankingLookbackDays, top.WindowDays, top.TopN, top.MinSampleCount)
+	threshold := fmt.Sprintf("至少 %d 篇已出结果的文章", top.MinArticleCount)
+	if top.MinSampleCount > 1 {
+		threshold += fmt.Sprintf("、%d 条已评估推荐", top.MinSampleCount)
+	}
+	intro := fmt.Sprintf("近 %d 天推荐的 %d 日文章胜率前 %d 位（%s）：", top.RankingLookbackDays, top.WindowDays, top.TopN, threshold)
 	render := func(shown []int) string {
 		lines := []string{intro}
 		for index, blogger := range result.Bloggers {
-			header := fmt.Sprintf("%d. %s · 胜率 %s（%d/%d，共 %d 篇）", blogger.Rank, blogger.BloggerName, percentText(blogger.WinRate), blogger.WinCount, blogger.EvaluatedCount, blogger.EvaluatedArticleCount)
+			header := fmt.Sprintf("%d. %s · 文章胜率 %s（%d/%d 篇） · 推荐胜率 %s（%d/%d）", blogger.Rank, blogger.BloggerName,
+				percentText(blogger.ArticleWinRate), blogger.ArticleWinCount, blogger.EvaluatedArticleCount,
+				percentText(blogger.WinRate), blogger.WinCount, blogger.EvaluatedCount)
 			if blogger.BeatRate != nil {
 				header += " · 跑赢基准 " + percentText(*blogger.BeatRate)
 			}

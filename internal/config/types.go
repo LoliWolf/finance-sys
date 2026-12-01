@@ -383,13 +383,16 @@ type ConsensusNotificationConfig struct {
 // evaluation window over recommendations from the last RankingLookbackDays
 // natural days, then pushes the new long recommendations of the TopN.
 type TopBloggerNotificationConfig struct {
-	Enabled                    bool `json:"enabled"`
-	WindowDays                 int  `json:"window_days"`
-	RankingLookbackDays        int  `json:"ranking_lookback_days"`
-	TopN                       int  `json:"top_n"`
-	MinSampleCount             int  `json:"min_sample_count"`
-	RecommendationLookbackDays int  `json:"recommendation_lookback_days"`
-	MaxItems                   int  `json:"max_items"`
+	Enabled             bool `json:"enabled"`
+	WindowDays          int  `json:"window_days"`
+	RankingLookbackDays int  `json:"ranking_lookback_days"`
+	TopN                int  `json:"top_n"`
+	MinSampleCount      int  `json:"min_sample_count"`
+	// MinArticleCount is the number of articles with evaluated results a
+	// blogger needs before the article win rate can rank them.
+	MinArticleCount            int `json:"min_article_count"`
+	RecommendationLookbackDays int `json:"recommendation_lookback_days"`
+	MaxItems                   int `json:"max_items"`
 }
 
 type TradingConfig struct {

@@ -19,9 +19,12 @@ type Filter struct {
 	TSCode         string
 	Symbol         string
 	MinSampleCount int
-	Sort           string
-	Limit          int
-	Offset         int
+	// MinArticleCount keeps bloggers with at least this many evaluated
+	// articles; blogger rankings only.
+	MinArticleCount int
+	Sort            string
+	Limit           int
+	Offset          int
 }
 
 type DocumentReportListFilter struct {

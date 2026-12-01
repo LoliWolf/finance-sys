@@ -369,7 +369,8 @@
       "window_days": 5,
       "ranking_lookback_days": 30,
       "top_n": 3,
-      "min_sample_count": 10,
+      "min_sample_count": 1,
+      "min_article_count": 3,
       "recommendation_lookback_days": 3,
       "max_items": 30
     }

@@ -529,7 +529,7 @@ func TestValidateNotificationsRequireNtfyAndSaneDigests(t *testing.T) {
 	cfg.Evaluation.RecommendationPerformance.Enabled = true
 	cfg.Notifications.Ntfy = config.NtfyNotificationConfig{Enabled: true, BaseURL: "http://192.168.31.234:30012", Topic: "notify", RequestTimeoutMS: 15000, Priority: 3}
 	cfg.Notifications.Consensus = config.ConsensusNotificationConfig{Enabled: true, LookbackDays: 3, MinBloggers: 5, CooldownDays: 7, MaxItems: 15}
-	cfg.Notifications.TopBloggers = config.TopBloggerNotificationConfig{Enabled: true, WindowDays: 5, RankingLookbackDays: 30, TopN: 3, MinSampleCount: 10, RecommendationLookbackDays: 3, MaxItems: 30}
+	cfg.Notifications.TopBloggers = config.TopBloggerNotificationConfig{Enabled: true, WindowDays: 5, RankingLookbackDays: 30, TopN: 3, MinSampleCount: 1, MinArticleCount: 3, RecommendationLookbackDays: 3, MaxItems: 30}
 	cfg.Scheduler.Enabled = true
 	cfg.Scheduler.ConsensusNotification = config.DailyTaskScheduleConfig{Enabled: true, Hour: 8, Minute: 30}
 	require.NoError(t, config.Validate(&cfg))
@@ -545,6 +545,10 @@ func TestValidateNotificationsRequireNtfyAndSaneDigests(t *testing.T) {
 	broken = cfg
 	broken.Notifications.TopBloggers.WindowDays = 4
 	require.ErrorContains(t, config.Validate(&broken), "notifications.top_bloggers.window_days must be one of")
+
+	broken = cfg
+	broken.Notifications.TopBloggers.MinArticleCount = 0
+	require.ErrorContains(t, config.Validate(&broken), "notifications.top_bloggers.min_article_count must be positive")
 
 	broken = cfg
 	broken.Notifications.Consensus.Enabled = false

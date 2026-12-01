@@ -67,7 +67,7 @@ func notificationFixture(t *testing.T) (*NotificationService, *fakeNotificationS
 	cfg.Meta.Timezone = "Asia/Shanghai"
 	cfg.Notifications.Ntfy = config.NtfyNotificationConfig{Enabled: true, BaseURL: "http://ntfy.test", Topic: "notify", LinkBaseURL: "http://console.test/", RequestTimeoutMS: 1000, Priority: 3}
 	cfg.Notifications.Consensus = config.ConsensusNotificationConfig{Enabled: true, LookbackDays: 3, MinBloggers: 5, CooldownDays: 7, MaxItems: 15}
-	cfg.Notifications.TopBloggers = config.TopBloggerNotificationConfig{Enabled: true, WindowDays: 5, RankingLookbackDays: 30, TopN: 3, MinSampleCount: 10, RecommendationLookbackDays: 3, MaxItems: 30}
+	cfg.Notifications.TopBloggers = config.TopBloggerNotificationConfig{Enabled: true, WindowDays: 5, RankingLookbackDays: 30, TopN: 3, MinSampleCount: 1, MinArticleCount: 3, RecommendationLookbackDays: 3, MaxItems: 30}
 	fakeStats, publisher := &fakeNotificationStats{}, &fakePublisher{}
 	service := NewNotificationService(db, config.NewRuntime(&config.Snapshot{Config: cfg}), fakeStats, publisher, nil)
 	now := time.Date(2026, time.November, 30, 8, 30, 0, 0, config.ChinaLocation)
@@ -150,8 +150,8 @@ func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
 	service, fakeStats, publisher, db, _ := notificationFixture(t)
 	day := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
 	fakeStats.ranking = []stats.BloggerRankingItem{
-		{Rank: 1, BloggerID: 7, BloggerName: "超人一手投研", EvaluatedCount: 55, WinCount: 55, WinRate: 1, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 1}, BenchmarkStats: stats.BenchmarkStats{ExcessSampleCount: 55, BeatRate: 0.87}},
-		{Rank: 2, BloggerID: 9, BloggerName: "老李炒股记2", EvaluatedCount: 34, WinCount: 29, WinRate: 29.0 / 34.0, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 3}},
+		{Rank: 1, BloggerID: 7, BloggerName: "超人一手投研", EvaluatedCount: 156, WinCount: 148, WinRate: 148.0 / 156.0, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 19, ArticleWinCount: 18, ArticleWinRate: 18.0 / 19.0}, BenchmarkStats: stats.BenchmarkStats{ExcessSampleCount: 156, BeatRate: 0.87}},
+		{Rank: 2, BloggerID: 9, BloggerName: "老李炒股记2", EvaluatedCount: 34, WinCount: 29, WinRate: 29.0 / 34.0, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 3, ArticleWinCount: 3, ArticleWinRate: 1}},
 	}
 	fakeStats.recommendations = []stats.RecentRecommendation{
 		{RecommendationEventID: 101, BloggerID: 7, DedupeKey: "k101", TSCode: "688836.SH", SecurityName: "宇树科技-W", RecommendDate: day, Thesis: "机器人调整期推荐组合成员之一，逢调整布局"},
@@ -163,7 +163,7 @@ func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
 	require.False(t, preview.Sent)
 	require.Len(t, preview.Items, 2)
 	require.Empty(t, publisher.messages, "a dry run never publishes")
-	require.Equal(t, stats.Filter{WindowDays: 5, DateFrom: fakeStats.rankingFilter.DateFrom, DateTo: fakeStats.rankingFilter.DateTo, Direction: "LONG", MinSampleCount: 10, Sort: "win_rate", Limit: 3}, fakeStats.rankingFilter)
+	require.Equal(t, stats.Filter{WindowDays: 5, DateFrom: fakeStats.rankingFilter.DateFrom, DateTo: fakeStats.rankingFilter.DateTo, Direction: "LONG", MinSampleCount: 1, MinArticleCount: 3, Sort: "article_win_rate", Limit: 3}, fakeStats.rankingFilter)
 	require.Equal(t, "2026-10-31", fakeStats.rankingFilter.DateFrom.Format(time.DateOnly))
 
 	result, err := service.Run(context.Background(), NotificationKindTopBlogger, false)
@@ -171,9 +171,11 @@ func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
 	require.True(t, result.Sent)
 	message := publisher.messages[0]
 	require.Equal(t, "高胜率博主新推荐 · 11月30日", message.Title)
-	require.Contains(t, message.Message, "1. 超人一手投研 · 胜率 100%（55/55，共 1 篇） · 跑赢基准 87%")
+	require.True(t, strings.HasPrefix(message.Message, "近 30 天推荐的 5 日文章胜率前 3 位（至少 3 篇已出结果的文章）：\n"), message.Message)
+	require.Contains(t, message.Message, "1. 超人一手投研 · 文章胜率 95%（18/19 篇） · 推荐胜率 95%（148/156） · 跑赢基准 87%")
 	require.Contains(t, message.Message, "  · 11-28 宇树科技-W 688836.SH：机器人调整期推荐组合成员之一，逢调整…")
-	require.Contains(t, message.Message, "2. 老李炒股记2 · 胜率 85%（29/34，共 3 篇）\n  · 暂无新推荐")
+	require.Contains(t, message.Message, "2. 老李炒股记2 · 文章胜率 100%（3/3 篇） · 推荐胜率 85%（29/34）\n  · 暂无新推荐")
+	require.Equal(t, 18, result.Bloggers[0].ArticleWinCount)
 	require.Len(t, message.Actions, 2)
 	require.Equal(t, "http://console.test/bloggers/7", message.Actions[0].URL)
 	var keys []string
@@ -190,9 +192,9 @@ func TestTopBloggerDigestSharesItemsAndKeepsEveryHeader(t *testing.T) {
 	service, fakeStats, publisher, db, _ := notificationFixture(t)
 	day := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
 	fakeStats.ranking = []stats.BloggerRankingItem{
-		{Rank: 1, BloggerID: 1, BloggerName: "甲", EvaluatedCount: 55, WinCount: 55, WinRate: 1},
-		{Rank: 2, BloggerID: 2, BloggerName: "乙", EvaluatedCount: 20, WinCount: 16, WinRate: 0.8},
-		{Rank: 3, BloggerID: 3, BloggerName: "丙", EvaluatedCount: 10, WinCount: 7, WinRate: 0.7},
+		{Rank: 1, BloggerID: 1, BloggerName: "甲", EvaluatedCount: 55, WinCount: 55, WinRate: 1, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 5, ArticleWinCount: 5, ArticleWinRate: 1}},
+		{Rank: 2, BloggerID: 2, BloggerName: "乙", EvaluatedCount: 20, WinCount: 16, WinRate: 0.8, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 5, ArticleWinCount: 4, ArticleWinRate: 0.8}},
+		{Rank: 3, BloggerID: 3, BloggerName: "丙", EvaluatedCount: 10, WinCount: 7, WinRate: 0.7, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 4, ArticleWinCount: 3, ArticleWinRate: 0.75}},
 	}
 	for index := 0; index < 40; index++ {
 		fakeStats.recommendations = append(fakeStats.recommendations, stats.RecentRecommendation{RecommendationEventID: int64(1000 + index), BloggerID: 1, DedupeKey: fmt.Sprintf("a%d", index), TSCode: fmt.Sprintf("%06d.SZ", index), RecommendDate: day})
@@ -209,9 +211,9 @@ func TestTopBloggerDigestSharesItemsAndKeepsEveryHeader(t *testing.T) {
 	require.Equal(t, 15, result.TruncatedCount)
 	require.Equal(t, []int{40, 5, 0}, []int{result.Bloggers[0].NewCount, result.Bloggers[1].NewCount, result.Bloggers[2].NewCount})
 	body := publisher.messages[0].Message
-	require.Contains(t, body, "1. 甲 · 胜率 100%（55/55，共 0 篇）")
+	require.Contains(t, body, "1. 甲 · 文章胜率 100%（5/5 篇） · 推荐胜率 100%（55/55）")
 	require.Contains(t, body, "  · …另有 15 只，下次推送或在系统中查看\n2. 乙")
-	require.Contains(t, body, "3. 丙 · 胜率 70%（7/10，共 0 篇）\n  · 暂无新推荐")
+	require.Contains(t, body, "3. 丙 · 文章胜率 75%（3/4 篇） · 推荐胜率 70%（7/10）\n  · 暂无新推荐")
 	require.Equal(t, 1, strings.Count(body, "600000.SH"))
 
 	var keys []string
@@ -229,6 +231,7 @@ func TestTopBloggerDigestSharesItemsAndKeepsEveryHeader(t *testing.T) {
 func TestTopBloggerDigestFitsTheBodyLimitWithEveryHeader(t *testing.T) {
 	service, fakeStats, publisher, _, _ := notificationFixture(t)
 	service.runtime.Config().Notifications.TopBloggers.MaxItems = 100
+	service.runtime.Config().Notifications.TopBloggers.MinSampleCount = 10
 	day := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
 	long := strings.Repeat("超长名称", 10)
 	for blogger := int64(1); blogger <= 3; blogger++ {
@@ -241,6 +244,7 @@ func TestTopBloggerDigestFitsTheBodyLimitWithEveryHeader(t *testing.T) {
 	require.NoError(t, err)
 	body := publisher.messages[0].Message
 	require.LessOrEqual(t, len(body), maxNotificationBodyBytes)
+	require.True(t, strings.HasPrefix(body, "近 30 天推荐的 5 日文章胜率前 3 位（至少 3 篇已出结果的文章、10 条已评估推荐）：\n"), "an extra sample floor is named in the intro")
 	for blogger := 1; blogger <= 3; blogger++ {
 		require.Contains(t, body, fmt.Sprintf("%d. 博主%d · ", blogger, blogger))
 	}
