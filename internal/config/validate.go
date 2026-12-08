@@ -47,6 +47,7 @@ func Validate(cfg *Config) error {
 	require(cfg.LLM.TimeoutMS > 0, "llm.timeout_ms must be positive")
 	require(cfg.LLM.MaxRetries >= 0, "llm.max_retries must be zero or positive")
 	require(cfg.LLM.Temperature >= 0 && cfg.LLM.Temperature <= 1, "llm.temperature must be in [0,1]")
+	require(cfg.LLM.ReasoningEffort.Valid(), "llm.reasoning_effort must be empty or one of none, minimal, low, medium, high, xhigh")
 	require(utf8.RuneCountInString(cfg.LLM.ExtractionPrompt) <= 16000, "llm.extraction_prompt must not exceed 16000 characters")
 	for headerName := range cfg.LLM.ExtraHeaders {
 		trimmedHeaderName := strings.TrimSpace(headerName)

@@ -99,6 +99,8 @@ class LLMClient:
         }
         if self.llm.stream:
             payload["stream"] = True
+        if self.llm.reasoning_effort:
+            payload["reasoning_effort"] = self.llm.reasoning_effort
 
         headers = _request_headers(self.llm.extra_headers, self.llm.api_key)
 

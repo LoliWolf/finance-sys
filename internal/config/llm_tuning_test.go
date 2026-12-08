@@ -31,3 +31,20 @@ func TestLLMTuningValidation(t *testing.T) {
 	cfg.LLM.ExtractionPrompt += "文"
 	require.ErrorContains(t, config.Validate(&cfg), "llm.extraction_prompt")
 }
+
+func TestLLMReasoningEffortValidation(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/example_nacos_config.json")
+	require.NoError(t, err)
+	for _, effort := range []string{"", "none", "minimal", "low", "medium", "high", "xhigh"} {
+		var cfg config.Config
+		require.NoError(t, json.Unmarshal(raw, &cfg))
+		cfg.LLM.ReasoningEffort = config.LLMReasoningEffort(effort)
+		require.NoError(t, config.Validate(&cfg), effort)
+	}
+	for _, effort := range []string{"off", "NONE", " none", "disabled"} {
+		var cfg config.Config
+		require.NoError(t, json.Unmarshal(raw, &cfg))
+		cfg.LLM.ReasoningEffort = config.LLMReasoningEffort(effort)
+		require.ErrorContains(t, config.Validate(&cfg), "llm.reasoning_effort", effort)
+	}
+}

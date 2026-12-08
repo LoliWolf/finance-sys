@@ -37,7 +37,9 @@ def healthz():
         "skill_hash": skill.skill_hash,
         "extraction_config": {
             "processing_max_concurrency": settings.processing_max_concurrency,
+            "model": settings.llm.model,
             "temperature": settings.llm.temperature,
+            "reasoning_effort": settings.llm.reasoning_effort,
             "prompt_sha256": hashlib.sha256(settings.llm.extraction_prompt.encode("utf-8")).hexdigest(),
             "unlimited_default": True,
         },

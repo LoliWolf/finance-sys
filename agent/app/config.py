@@ -4,7 +4,7 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse, urlunparse
 from urllib.request import Request
@@ -23,6 +23,10 @@ DEFAULT_AGENT_VERSION = "m4-agent-0.1.2"
 FINANCE_SYS_ENV = "FINANCE_SYS_ENV"
 PRODUCTION_ENVIRONMENT = "PROD"
 
+# Sent as the OpenAI-compatible reasoning_effort field; "" omits it so the
+# provider default applies. Mirrors config.LLMReasoningEffort in Go.
+ReasoningEffort = Literal["", "none", "minimal", "low", "medium", "high", "xhigh"]
+
 
 class LLMSettings(BaseModel):
     enabled: bool = Field(default=False)
@@ -31,6 +35,7 @@ class LLMSettings(BaseModel):
     api_key: str = Field(default="")
     model: str = Field(default="")
     temperature: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
+    reasoning_effort: ReasoningEffort = Field(default="")
     extraction_prompt: str = Field(default="", max_length=16000)
     stream: bool = Field(default=False)
     timeout_ms: int = Field(default=15000, gt=0)
@@ -352,6 +357,7 @@ def _settings_from_env() -> AgentSettings:
             api_key=os.getenv("AGENT_LLM_API_KEY", ""),
             model=os.getenv("AGENT_LLM_MODEL", ""),
             temperature=float(os.getenv("AGENT_LLM_TEMPERATURE", "0")),
+            reasoning_effort=os.getenv("AGENT_LLM_REASONING_EFFORT", ""),
             extraction_prompt=os.getenv("AGENT_LLM_EXTRACTION_PROMPT", ""),
             timeout_ms=_env_int("AGENT_LLM_TIMEOUT_MS", 15000),
             max_retries=_env_int("AGENT_LLM_MAX_RETRIES", 1),

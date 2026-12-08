@@ -127,6 +127,7 @@ def test_settings_from_nacos_config_ignores_all_runtime_env_overrides(monkeypatc
     monkeypatch.setenv("AGENT_LLM_MODEL", "env-model")
     monkeypatch.setenv("AGENT_LLM_TIMEOUT_MS", "90000")
     monkeypatch.setenv("AGENT_LLM_MAX_RETRIES", "0")
+    monkeypatch.setenv("AGENT_LLM_REASONING_EFFORT", "high")
     monkeypatch.setenv(
         "AGENT_LLM_EXTRA_HEADERS",
         json.dumps({"X-Request-Source": "env-source"}),
@@ -155,6 +156,7 @@ def test_settings_from_nacos_config_ignores_all_runtime_env_overrides(monkeypatc
                 "model": "nacos-model",
                 "timeout_ms": 300000,
                 "max_retries": 3,
+                "reasoning_effort": "none",
                 "extra_headers": {"X-Request-Source": "nacos-source"},
             }
         }
@@ -172,6 +174,7 @@ def test_settings_from_nacos_config_ignores_all_runtime_env_overrides(monkeypatc
     assert settings.llm.model == "nacos-model"
     assert settings.llm.timeout_ms == 300000
     assert settings.llm.max_retries == 3
+    assert settings.llm.reasoning_effort == "none"
     assert settings.llm.extra_headers == {"X-Request-Source": "nacos-source"}
 
 
