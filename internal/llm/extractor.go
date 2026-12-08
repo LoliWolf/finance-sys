@@ -45,11 +45,12 @@ type ModelAnalyzer struct {
 }
 
 type chatCompletionRequest struct {
-	Model          string            `json:"model"`
-	Stream         bool              `json:"stream,omitempty"`
-	Messages       []chatMessage     `json:"messages"`
-	Temperature    float64           `json:"temperature"`
-	ResponseFormat map[string]string `json:"response_format,omitempty"`
+	Model           string            `json:"model"`
+	Stream          bool              `json:"stream,omitempty"`
+	Messages        []chatMessage     `json:"messages"`
+	Temperature     float64           `json:"temperature"`
+	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
+	ResponseFormat  map[string]string `json:"response_format,omitempty"`
 }
 
 type chatMessage struct {
@@ -205,9 +206,10 @@ func (a *ModelAnalyzer) analyzeChunk(ctx context.Context, cfg config.LLMConfig, 
 
 func (a *ModelAnalyzer) requestPlans(ctx context.Context, cfg config.LLMConfig, document domain.Document, chunk domain.Chunk) ([]domain.PlanIntent, error) {
 	requestBody := chatCompletionRequest{
-		Model:       cfg.Model,
-		Stream:      cfg.Stream,
-		Temperature: cfg.Temperature,
+		Model:           cfg.Model,
+		Stream:          cfg.Stream,
+		Temperature:     cfg.Temperature,
+		ReasoningEffort: string(cfg.ReasoningEffort),
 		Messages: []chatMessage{
 			{Role: "system", Content: configuredSystemPrompt(cfg)},
 			{Role: "user", Content: buildUserPrompt(document, chunk)},

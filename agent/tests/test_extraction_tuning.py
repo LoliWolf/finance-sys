@@ -45,6 +45,33 @@ def test_all_sweep_temperatures_and_nacos_prompt_are_sent(temperature):
     assert len(client.extract_document('原文',0).raw_intents)==1
 
 
+@pytest.mark.parametrize("effort",["off","NONE"," none","disabled"])
+def test_reasoning_effort_rejects_unknown_values(effort):
+    with pytest.raises(ValidationError): LLMSettings(reasoning_effort=effort)
+
+
+@pytest.mark.parametrize("effort",["","none","low","high"])
+def test_nacos_reasoning_effort_is_sent_only_when_configured(effort):
+    bodies=[]
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200,json=completion())
+    settings=config._settings_from_nacos_config({'llm':{'enabled':True,'endpoint':'https://llm.test','model':'test','reasoning_effort':effort}})
+    client=LLMClient(settings,httpx.Client(transport=httpx.MockTransport(handler)))
+    assert len(client.extract_document('原文',0).raw_intents)==1
+    if effort:
+        assert bodies[0]['reasoning_effort']==effort
+    else:
+        assert 'reasoning_effort' not in bodies[0]
+
+
+def test_env_settings_read_reasoning_effort(monkeypatch):
+    monkeypatch.setenv('AGENT_LLM_REASONING_EFFORT','none')
+    assert config._settings_from_env().llm.reasoning_effort=='none'
+    monkeypatch.delenv('AGENT_LLM_REASONING_EFFORT')
+    assert config._settings_from_env().llm.reasoning_effort==''
+
+
 def test_zero_limit_preserves_more_than_100_recommendations_and_validates_tail():
     assert len(_parse_chat_completion(completion(121),0).raw_intents)==121
     payload=completion(21)
@@ -128,10 +155,12 @@ def test_nacos_first_load_is_serialized(monkeypatch):
 
 def test_health_exposes_tuning_fingerprint_without_prompt_or_credentials(monkeypatch):
     from app import main
-    settings=AgentSettings(llm=LLMSettings(temperature=0.7,extraction_prompt='private-business-prompt',api_key='private-key'))
+    settings=AgentSettings(llm=LLMSettings(model='qianfan/test-model',temperature=0.7,reasoning_effort='none',extraction_prompt='private-business-prompt',api_key='private-key'))
     monkeypatch.setattr(main,'get_settings',lambda:settings)
     response=main.healthz()
+    assert response['extraction_config']['model']=='qianfan/test-model'
     assert response['extraction_config']['temperature']==0.7
+    assert response['extraction_config']['reasoning_effort']=='none'
     assert response['extraction_config']['prompt_sha256']==hashlib.sha256(b'private-business-prompt').hexdigest()
     assert response['extraction_config']['unlimited_default'] is True
     assert 'private-business-prompt' not in json.dumps(response)

@@ -172,17 +172,18 @@ type OpenListDocumentSourceConfig struct {
 }
 
 type LLMConfig struct {
-	Enabled          bool              `json:"enabled"`
-	Provider         LLMProvider       `json:"provider"`
-	Endpoint         string            `json:"endpoint"`
-	APIKey           string            `json:"api_key"`
-	Model            string            `json:"model"`
-	Temperature      float64           `json:"temperature"`
-	ExtractionPrompt string            `json:"extraction_prompt"`
-	Stream           bool              `json:"stream"`
-	TimeoutMS        int               `json:"timeout_ms"`
-	MaxRetries       int               `json:"max_retries"`
-	ExtraHeaders     map[string]string `json:"extra_headers"`
+	Enabled          bool               `json:"enabled"`
+	Provider         LLMProvider        `json:"provider"`
+	Endpoint         string             `json:"endpoint"`
+	APIKey           string             `json:"api_key"`
+	Model            string             `json:"model"`
+	Temperature      float64            `json:"temperature"`
+	ReasoningEffort  LLMReasoningEffort `json:"reasoning_effort"`
+	ExtractionPrompt string             `json:"extraction_prompt"`
+	Stream           bool               `json:"stream"`
+	TimeoutMS        int                `json:"timeout_ms"`
+	MaxRetries       int                `json:"max_retries"`
+	ExtraHeaders     map[string]string  `json:"extra_headers"`
 }
 
 type AgentConfig struct {
