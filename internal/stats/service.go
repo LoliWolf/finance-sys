@@ -49,8 +49,9 @@ type metricRow struct {
 	BenchmarkReturnRatio    *float64
 	EntryDate               *time.Time
 	ExitDate                *time.Time
-	// AvailableAt is when the source document was stored, as the database keeps
-	// it (Asia/Shanghai wall clock labelled UTC); only the signal history sets it.
+	// AvailableAt is when the recommendation event was created, as the
+	// database keeps it (Asia/Shanghai wall clock labelled UTC); only the signal
+	// history sets it.
 	AvailableAt time.Time `gorm:"-"`
 }
 

@@ -12,8 +12,8 @@ import (
 
 // SignalHistory holds, from one load, what the morning digests could have
 // seen on any day of a span: long recommendation events and the ranking
-// window's metrics, each with the time its source document arrived. Replays
-// read it through AsOf instead of querying the database day by day.
+// window's metrics, each with the time the event was created. Replays read it
+// through AsOf instead of querying the database day by day.
 type SignalHistory struct {
 	service    *Service
 	windowDays int
@@ -23,8 +23,6 @@ type SignalHistory struct {
 
 // historyEvent's AvailableAt follows metricRow.AvailableAt.
 type historyEvent struct {
-	DocumentCreatedAt     *time.Time
-	EventCreatedAt        *time.Time
 	RecommendationEventID int64
 	BloggerID             int64
 	BloggerName           string
@@ -35,32 +33,20 @@ type historyEvent struct {
 	RecommendDate         time.Time
 	Thesis                string
 	Confidence            float64
-	AvailableAt           time.Time `gorm:"-"`
+	AvailableAt           time.Time
 }
 
-// historyMetricScan reads a metric with both arrival times; COALESCE would
-// lose the column type on some drivers.
+// historyMetricScan reads a metric with its event's creation time.
 type historyMetricScan struct {
-	Row               metricRow `gorm:"embedded"`
-	DocumentCreatedAt *time.Time
-	EventCreatedAt    *time.Time
-}
-
-// arrivedAt prefers the source document's arrival: a later re-analysis does
-// not delay when its content was known.
-func arrivedAt(document *time.Time, event *time.Time) time.Time {
-	if document != nil {
-		return *document
-	}
-	if event != nil {
-		return *event
-	}
-	return time.Time{}
+	Row         metricRow `gorm:"embedded"`
+	AvailableAt time.Time
 }
 
 // LoadSignalHistory loads long events dated from..to and their metrics of
-// one window. Superseded events are left out: replays judge the current
-// analysis of each document, available from when the document arrived.
+// one window. An event counts from when it was created, which is when the
+// analysis produced it: a document analysed late, or only after a failed run
+// was retried, was not visible to the digests before that. Superseded events
+// are left out.
 func (s *Service) LoadSignalHistory(ctx context.Context, from time.Time, to time.Time, windowDays int) (*SignalHistory, error) {
 	history := &SignalHistory{service: s, windowDays: windowDays}
 	var scans []historyMetricScan
@@ -72,10 +58,9 @@ func (s *Service) LoadSignalHistory(ctx context.Context, from time.Time, to time
 			m.direction, m.recommend_date, m.window_days, m.status, m.direction_return_ratio,
 			m.max_favorable_return_ratio, m.max_adverse_return_ratio, m.max_drawdown_ratio, m.win_flag,
 			m.excess_return_ratio, m.benchmark_return_ratio, m.entry_date, m.exit_date,
-			d.created_at AS document_created_at, re.created_at AS event_created_at`).
+			re.created_at AS available_at`).
 		Joins("JOIN bloggers AS b ON b.id = m.blogger_id").
 		Joins("JOIN recommendation_events AS re ON re.id = m.recommendation_event_id").
-		Joins("LEFT JOIN documents AS d ON d.id = re.source_document_id").
 		Where("m.window_days = ?", windowDays).
 		Where("m.direction = ?", "LONG").
 		Where("m.recommend_date >= ? AND m.recommend_date <= ?", from, to).
@@ -86,7 +71,7 @@ func (s *Service) LoadSignalHistory(ctx context.Context, from time.Time, to time
 	history.rows = make([]metricRow, 0, len(scans))
 	for _, scan := range scans {
 		row := scan.Row
-		row.AvailableAt = arrivedAt(scan.DocumentCreatedAt, scan.EventCreatedAt)
+		row.AvailableAt = scan.AvailableAt
 		history.rows = append(history.rows, row)
 	}
 	err = s.db.WithContext(ctx).
@@ -94,10 +79,9 @@ func (s *Service) LoadSignalHistory(ctx context.Context, from time.Time, to time
 		Select(`re.id AS recommendation_event_id, re.blogger_id, b.name AS blogger_name, re.dedupe_key,
 			COALESCE(sm.ts_code, re.symbol) AS ts_code, COALESCE(sm.name, '') AS security_name, re.asset_type,
 			re.recommend_date, SUBSTR(re.thesis, 1, 64) AS thesis, re.confidence,
-			d.created_at AS document_created_at, re.created_at AS event_created_at`).
+			re.created_at AS available_at`).
 		Joins("JOIN bloggers AS b ON b.id = re.blogger_id").
 		Joins(eventSecurityJoin).
-		Joins("LEFT JOIN documents AS d ON d.id = re.source_document_id").
 		Where("re.status <> ?", "SUPERSEDED").
 		Where("re.direction = ?", "LONG").
 		Where("re.recommend_date >= ? AND re.recommend_date <= ?", from, to).
@@ -106,15 +90,11 @@ func (s *Service) LoadSignalHistory(ctx context.Context, from time.Time, to time
 	if err != nil {
 		return nil, fmt.Errorf("load signal history events: %w", err)
 	}
-	for index := range history.events {
-		event := &history.events[index]
-		event.AvailableAt = arrivedAt(event.DocumentCreatedAt, event.EventCreatedAt)
-	}
 	return history, nil
 }
 
 // PointInTimeStats answers the digest queries as the data stood at a cutoff:
-// only documents stored by then count, and an outcome counts only when its
+// only events created by then count, and an outcome counts only when its
 // window closed before the cutoff day (the morning evaluation has priced the
 // previous session at most).
 type PointInTimeStats struct {
@@ -164,7 +144,7 @@ func (p *PointInTimeStats) BloggerRankings(_ context.Context, filter Filter) (*B
 	return rankBloggerRows(filter, rows, 0)
 }
 
-// ConsensusCandidates groups the long events dated from..to that had arrived.
+// ConsensusCandidates groups the long events dated from..to that existed.
 func (p *PointInTimeStats) ConsensusCandidates(_ context.Context, from time.Time, to time.Time, minBloggers int) ([]ConsensusCandidate, error) {
 	rows := make([]consensusEventRow, 0)
 	for _, event := range p.history.events {
@@ -179,7 +159,7 @@ func (p *PointInTimeStats) ConsensusCandidates(_ context.Context, from time.Time
 }
 
 // RecentRecommendations lists the bloggers' long events dated from the given
-// day up to the cutoff day that had arrived, newest first, one per key.
+// day up to the cutoff day that existed, newest first, one per key.
 func (p *PointInTimeStats) RecentRecommendations(_ context.Context, bloggerIDs []int64, from time.Time, direction string) ([]RecentRecommendation, error) {
 	if strings.ToUpper(direction) != "LONG" {
 		return nil, fmt.Errorf("signal history holds LONG events only, not %s", direction)
@@ -202,7 +182,7 @@ func (p *PointInTimeStats) RecentRecommendations(_ context.Context, bloggerIDs [
 }
 
 // RecommendedSymbols lists, sorted, every symbol long-recommended from..to
-// that had arrived: the pool a digest picks from that day.
+// by an existing event: the pool a digest picks from that day.
 func (p *PointInTimeStats) RecommendedSymbols(from time.Time, to time.Time) []string {
 	seen := make(map[string]struct{})
 	for _, event := range p.history.events {

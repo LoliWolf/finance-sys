@@ -38,20 +38,24 @@ func day(value string) time.Time {
 	return parsed
 }
 
-// The history answers as of a cutoff: later documents are invisible and an
+// The history answers as of a cutoff: an event exists from its creation, so
+// a late analysis or a retried failure is invisible before it ran, and an
 // outcome whose window has not closed before the cutoff day is pending.
 func TestSignalHistoryIsPointInTime(t *testing.T) {
 	s := signalFixture(t)
-	require.NoError(t, s.db.Exec(`INSERT INTO bloggers VALUES(1,'甲','甲',''),(2,'乙','乙','')`).Error)
-	// Document 1 arrived on 12-01 evening, document 2 on 12-03 at 10:00.
+	require.NoError(t, s.db.Exec(`INSERT INTO bloggers VALUES(1,'甲','甲',''),(2,'乙','乙',''),(3,'丙','丙','')`).Error)
 	require.NoError(t, s.db.Exec(`INSERT INTO documents(id,title,file_name,author,institution,status,config_version,created_at,updated_at,raw_content) VALUES
 		(1,'a','a','甲','', 'PLANNED',1,'2026-12-01 20:00:00','2026-12-01 20:00:00',''),
-		(2,'b','b','乙','', 'PLANNED',1,'2026-12-03 10:00:00','2026-12-03 10:00:00','')`).Error)
+		(2,'b','b','乙','', 'PLANNED',1,'2026-12-03 10:00:00','2026-12-03 10:00:00',''),
+		(3,'c','c','丙','', 'PLANNED',1,'2026-12-01 20:00:00','2026-12-01 20:00:00','')`).Error)
+	// Event 2 was analysed after the 12-03 push; event 3's document arrived
+	// in time but its analysis failed and only a retry on 12-08 produced it.
 	require.NoError(t, s.db.Exec(`INSERT INTO recommendation_events(id,blogger_id,source_document_id,symbol,asset_type,market,direction,recommend_date,thesis,status,reference_price,confidence,dedupe_key,created_at) VALUES
-		(1,1,1,'600001','A_SHARE','SH','LONG',?,'观点甲','ACTIVE',10,0.8,'k1','2026-12-08 20:00:00'),
-		(2,2,2,'600001','A_SHARE','SH','LONG',?,'观点乙','ACTIVE',10,0.8,'k2','2026-12-03 10:00:00')`, day("2026-12-01"), day("2026-12-02")).Error)
+		(1,1,1,'600001','A_SHARE','SH','LONG',?,'观点甲','ACTIVE',10,0.8,'k1','2026-12-01 20:05:00'),
+		(2,2,2,'600001','A_SHARE','SH','LONG',?,'观点乙','ACTIVE',10,0.8,'k2','2026-12-03 10:05:00'),
+		(3,3,3,'600001','A_SHARE','SH','LONG',?,'观点丙','ACTIVE',10,0.8,'k3','2026-12-08 20:00:00')`, day("2026-12-01"), day("2026-12-02"), day("2026-12-01")).Error)
 	require.NoError(t, s.db.Exec(`INSERT INTO security_master VALUES('600001.SH','一号股份','')`).Error)
-	for id, exit := range map[int]string{1: "2026-12-02", 2: "2026-12-03"} {
+	for id, exit := range map[int]string{1: "2026-12-02", 2: "2026-12-03", 3: "2026-12-02"} {
 		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_event_window_metrics(id,recommendation_event_id,blogger_id,security_master_id,ts_code,symbol,security_name,asset_type,market,industry,sector_type,direction,recommend_date,window_days,status,reason_code,reason_message,quote_source,calc_version,entry_date,exit_date,direction_return_ratio,win_flag)
 			VALUES(?,?,?,1,'600001.SH','600001.SH','一号股份','STOCK','SH','','','LONG',?,1,'READY','','','TUSHARE','v4',?,?,0.02,1)`, id, id, id, day("2026-11-30"), day(exit), day(exit)).Error)
 	}
@@ -62,8 +66,8 @@ func TestSignalHistoryIsPointInTime(t *testing.T) {
 	morning := history.AsOf(time.Date(2026, 12, 3, 8, 30, 0, 0, config.ChinaLocation))
 	ranking, err := morning.BloggerRankings(ctx, Filter{WindowDays: 1, Direction: "LONG", MinSampleCount: 1, Sort: "win_rate"})
 	require.NoError(t, err)
-	require.Len(t, ranking.Items, 1, "document 2 had not arrived at 08:30")
-	require.Equal(t, int64(1), ranking.Items[0].BloggerID, "re-analysed later, but its document was there")
+	require.Len(t, ranking.Items, 1, "events 2 and 3 did not exist at 08:30")
+	require.Equal(t, int64(1), ranking.Items[0].BloggerID)
 	require.Equal(t, 1, ranking.Items[0].EvaluatedCount, "its window closed on 12-02, before the push day")
 
 	candidates, err := morning.ConsensusCandidates(ctx, day("2026-11-30"), day("2026-12-03"), 1)
@@ -72,21 +76,21 @@ func TestSignalHistoryIsPointInTime(t *testing.T) {
 	require.Equal(t, 1, candidates[0].BloggerCount)
 	require.Equal(t, []string{"600001.SH"}, morning.RecommendedSymbols(day("2026-11-30"), day("2026-12-03")))
 
-	recent, err := morning.RecentRecommendations(ctx, []int64{1, 2}, day("2026-11-30"), "LONG")
+	recent, err := morning.RecentRecommendations(ctx, []int64{1, 2, 3}, day("2026-11-30"), "LONG")
 	require.NoError(t, err)
 	require.Len(t, recent, 1)
 	require.Equal(t, "k1", recent[0].DedupeKey)
 
-	evening := history.AsOf(time.Date(2026, 12, 4, 8, 30, 0, 0, config.ChinaLocation))
-	ranking, err = evening.BloggerRankings(ctx, Filter{WindowDays: 1, Direction: "LONG", MinSampleCount: 1, Sort: "win_rate"})
+	next := history.AsOf(time.Date(2026, 12, 4, 8, 30, 0, 0, config.ChinaLocation))
+	ranking, err = next.BloggerRankings(ctx, Filter{WindowDays: 1, Direction: "LONG", MinSampleCount: 1, Sort: "win_rate"})
 	require.NoError(t, err)
-	require.Len(t, ranking.Items, 2, "both windows closed before 12-04")
-	candidates, err = evening.ConsensusCandidates(ctx, day("2026-11-30"), day("2026-12-04"), 2)
+	require.Len(t, ranking.Items, 2, "event 2 now exists and its window closed on 12-03")
+	candidates, err = next.ConsensusCandidates(ctx, day("2026-11-30"), day("2026-12-04"), 2)
 	require.NoError(t, err)
 	require.Len(t, candidates, 1)
-	require.Equal(t, 2, candidates[0].BloggerCount)
+	require.Equal(t, 2, candidates[0].BloggerCount, "the retried event 3 still did not exist")
 
-	_, err = evening.BloggerRankings(ctx, Filter{WindowDays: 5, Direction: "LONG"})
+	_, err = next.BloggerRankings(ctx, Filter{WindowDays: 5, Direction: "LONG"})
 	require.Error(t, err, "the history holds one window only")
 }
 

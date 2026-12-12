@@ -154,7 +154,7 @@ const equityOption = computed(() => {
     <PageHeader
       eyebrow="Signal lab"
       title="推送信号，事后看值不值"
-      description="今天的两条推送放在最上面：推送前是按当前数据的预览，推送后是实际发出的内容。下方回测把实际推送、按现行规则逐日回放（只用当时已入库的文章和已出结果的行情），以及同期全部新推荐放在一起比较；收益一律按推送后第一个开盘价买入、持有固定交易日计算。"
+      description="今天的两条推送放在最上面：推送前是按当前数据的预览，推送后是实际发出的内容。下方回测把实际推送、按现行规则逐日回放（只用当时系统已经分析出的推荐和已出结果的行情，当时分析失败、后来补跑的也按补跑时间算），以及同期全部新推荐放在一起比较；收益一律按推送后第一个开盘价买入、持有固定交易日计算。"
     >
       <template #actions>
         <button class="button" type="button" :disabled="todayLoading" @click="loadToday"><RefreshCw :size="16" :class="{ spin: todayLoading }" />刷新今日信号</button>
