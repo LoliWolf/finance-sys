@@ -1130,7 +1130,7 @@ export interface TargetCandidate {
   ts_code: string
   name: string
   asset_type: string
-  basis: 'NAME' | 'ALIAS' | 'CODE' | 'NAME_CONTAINS' | 'ETF_INDEX' | 'SECTOR' | 'SEARCH'
+  basis: 'NAME' | 'ALIAS' | 'CODE' | 'NAME_PREFIX' | 'NAME_SUFFIX' | 'NAME_CONTAINS' | 'ETF_MANAGER' | 'ETF_INDEX' | 'SECTOR' | 'SEARCH'
   amount?: number
 }
 

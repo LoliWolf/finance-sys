@@ -18,6 +18,7 @@ func governanceIndex() *securityIndex {
 		{ID: 6, TSCode: "588080.SH", Symbol: "588080", Name: "易方达上证科创板50ETF", AssetType: "ETF"},
 		{ID: 7, TSCode: "BK1060.DC", Symbol: "BK1060", Name: "华为昇腾", AssetType: "SECTOR"},
 		{ID: 8, TSCode: "600519.SH", Symbol: "600519", Name: "贵州茅台", AssetType: "STOCK"},
+		{ID: 10, TSCode: "600792.SH", Symbol: "600792", Name: "山东海化", AssetType: "STOCK"},
 		{ID: 9, TSCode: "588750.SH", Symbol: "588750", Name: "汇添富上证科创板芯片ETF", AssetType: "ETF", RawJSON: []byte(`{"index_name":"上证科创芯片"}`)},
 	}
 	index := &securityIndex{byID: map[int64]db_model.SecurityMaster{}, byCode: map[string]db_model.SecurityMaster{}, byName: map[string][]int64{}, byAlias: map[string][]int64{"茅台": {8}}}
@@ -61,13 +62,16 @@ func TestTargetSuggestions(t *testing.T) {
 	}{
 		{"茅台", TargetSuggestionResolvable, []string{"600519.SH:ALIAS"}},
 		{"科创芯片50ETF（588750）", TargetSuggestionResolvable, []string{"588750.SH:CODE"}},
-		{"华胜", TargetSuggestionUnique, []string{"600410.SH:NAME_CONTAINS"}},
-		{"华东", TargetSuggestionCandidates, []string{"000963.SZ:NAME_CONTAINS", "002248.SZ:NAME_CONTAINS"}},
-		{"科创芯片设计ETF银华", TargetSuggestionUnique, []string{"589350.SH:ETF_INDEX"}},
+		{"华胜", TargetSuggestionUnique, []string{"600410.SH:NAME_PREFIX"}},
+		{"华东", TargetSuggestionCandidates, []string{"000963.SZ:NAME_PREFIX", "002248.SZ:NAME_PREFIX"}},
+		{"科创芯片设计ETF银华", TargetSuggestionUnique, []string{"589350.SH:ETF_MANAGER"}},
 		{"科创50ETF", TargetSuggestionCandidates, []string{"588000.SH:ETF_INDEX", "588080.SH:ETF_INDEX"}},
-		{"科创50ETF易方达", TargetSuggestionUnique, []string{"588080.SH:ETF_INDEX"}},
-		{"科创50", TargetSuggestionUnique, []string{"588000.SH:ETF_INDEX"}},
-		{"昇腾", TargetSuggestionUnique, []string{"BK1060.DC:SECTOR"}},
+		{"科创50ETF易方达", TargetSuggestionUnique, []string{"588080.SH:ETF_MANAGER"}},
+		// Proxies, boards and name endings always wait for the operator.
+		{"科创50", TargetSuggestionCandidates, []string{"588000.SH:ETF_INDEX"}},
+		{"昇腾", TargetSuggestionCandidates, []string{"BK1060.DC:SECTOR"}},
+		{"州茅台", TargetSuggestionCandidates, []string{"600519.SH:NAME_SUFFIX"}},
+		{"东海", TargetSuggestionNone, []string{}},
 		{"国产算力", TargetSuggestionNone, []string{}},
 	} {
 		suggestion, candidates := index.suggest(tc.raw)

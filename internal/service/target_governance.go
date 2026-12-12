@@ -46,7 +46,9 @@ const (
 	// TargetSuggestionResolvable: the current resolver already finds one
 	// security; the documents only need a supplement.
 	TargetSuggestionResolvable = "RESOLVABLE"
-	// TargetSuggestionUnique: exactly one security fits the name.
+	// TargetSuggestionUnique: exactly one security fits the name the way
+	// investors abbreviate it (the start of one stock's name, or an ETF named
+	// by index and manager); safe to apply in bulk.
 	TargetSuggestionUnique = "UNIQUE"
 	// TargetSuggestionCandidates: several fit; the operator picks one.
 	TargetSuggestionCandidates = "CANDIDATES"
@@ -86,7 +88,10 @@ type TargetCandidate struct {
 	TSCode           string `json:"ts_code"`
 	Name             string `json:"name"`
 	AssetType        string `json:"asset_type"`
-	// Basis says why it fits: NAME, ALIAS, CODE, NAME_CONTAINS, ETF_INDEX or SECTOR.
+	// Basis says why it fits: NAME, ALIAS or CODE (already resolvable);
+	// NAME_PREFIX or NAME_SUFFIX (start or end of a stock name); ETF_MANAGER
+	// or ETF_INDEX (ETF by index, with or without its manager); NAME_CONTAINS
+	// (an ETF holding every character); SECTOR; SEARCH.
 	Basis  string   `json:"basis"`
 	Amount *float64 `json:"amount,omitempty"`
 }
@@ -335,10 +340,15 @@ func (x *securityIndex) suggest(raw string) (string, []TargetCandidate) {
 	if strings.Contains(lower, "etf") {
 		candidates = x.etfCandidates(lower)
 	} else if utf8.RuneCountInString(lower) >= 2 {
+		// Investors shorten a name to its start or end (华胜 for 华胜天成, 茅台
+		// for 贵州茅台); a word inside it (东海 in 山东海化) is a coincidence.
 		var stocks []TargetCandidate
 		for _, stock := range x.stocks {
-			if strings.Contains(stock.folded, lower) {
-				stocks = append(stocks, x.candidate(stock.model.ID, "NAME_CONTAINS"))
+			switch {
+			case strings.HasPrefix(stock.folded, lower):
+				stocks = append(stocks, x.candidate(stock.model.ID, "NAME_PREFIX"))
+			case strings.HasSuffix(stock.folded, lower):
+				stocks = append(stocks, x.candidate(stock.model.ID, "NAME_SUFFIX"))
 			}
 		}
 		// A word inside many names (长城, 华东) names none of them.
@@ -361,12 +371,14 @@ func (x *securityIndex) suggest(raw string) (string, []TargetCandidate) {
 			candidates = append(candidates, sectors...)
 		}
 	}
-	switch len(candidates) {
-	case 0:
+	switch {
+	case len(candidates) == 0:
 		return TargetSuggestionNone, []TargetCandidate{}
-	case 1:
+	case len(candidates) == 1 && (candidates[0].Basis == "NAME_PREFIX" || candidates[0].Basis == "ETF_MANAGER"):
 		return TargetSuggestionUnique, candidates
 	default:
+		// A suffix, an index proxy or a board needs the operator's judgment
+		// even alone: 网安 ends 电科网安 but usually means the 网络安全 board.
 		return TargetSuggestionCandidates, limitCandidates(candidates)
 	}
 }
@@ -389,12 +401,13 @@ func (x *securityIndex) etfCandidates(text string) []TargetCandidate {
 				managed = append(managed, etf)
 			}
 		}
+		basis := "ETF_INDEX"
 		if len(managed) > 0 {
-			byIndex = managed
+			byIndex, basis = managed, "ETF_MANAGER"
 		}
 		candidates := make([]TargetCandidate, 0, len(byIndex))
 		for _, etf := range byIndex {
-			candidates = append(candidates, x.etfCandidate(etf, "ETF_INDEX"))
+			candidates = append(candidates, x.etfCandidate(etf, basis))
 		}
 		return candidates
 	}
