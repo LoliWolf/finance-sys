@@ -37,17 +37,19 @@ describe('target governance', () => {
     return wrapper
   }
 
-  it('hides decided names and applies every unique suggestion at once', async () => {
+  it('hides decided names and applies the reviewed unique suggestions', async () => {
     const wrapper = render()
     await flushPromises()
     expect(wrapper.text()).not.toContain('茅台')
-    expect(wrapper.get('[data-testid="apply-unique"]').text()).toContain('一键处理 2 个唯一项')
+    expect(wrapper.get('[data-testid="apply-unique"]').text()).toContain('批量处理 2 个唯一项')
     await wrapper.get('[data-testid="apply-unique"]').trigger('click')
+    expect(mocks.decideTargets).not.toHaveBeenCalled()
+    const review = wrapper.get('[data-testid="unique-review"]')
+    expect(review.text()).toContain('华胜 → 华胜天成')
+    await review.findAll('input[type="checkbox"]')[0].trigger('change')
+    await wrapper.get('[data-testid="confirm-review"]').trigger('click')
     await flushPromises()
-    expect(mocks.decideTargets).toHaveBeenCalledWith({ items: [
-      { normalized_target: '华胜', action: 'ALIAS', security_master_id: 1 },
-      { normalized_target: '芯片50etf（516920）', action: 'SUPPLEMENTED' },
-    ] })
+    expect(mocks.decideTargets).toHaveBeenCalledWith({ items: [{ normalized_target: '芯片50etf（516920）', action: 'SUPPLEMENTED' }] })
     expect(wrapper.get('[data-testid="decision-outcome"]').text()).toContain('16 篇文章已排队补分析（任务 #77）')
   })
 

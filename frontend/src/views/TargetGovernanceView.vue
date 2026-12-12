@@ -56,6 +56,21 @@ const visible = computed(() => filtered.value.slice(page.value * PAGE_SIZE, (pag
 const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)))
 const pendingMentions = computed(() => (overview.value?.groups || []).filter((group) => !group.decision).reduce((total, group) => total + group.mentions, 0))
 const oneStep = computed(() => filtered.value.filter((group) => !group.decision && (group.suggestion === 'UNIQUE' || group.suggestion === 'RESOLVABLE')))
+// The bulk action lists every proposal first: a unique start of a name can
+// still be another company (京东 is not 京东方Ａ), so the operator unticks those.
+const reviewing = ref(false)
+const reviewSkipped = ref(new Set<string>())
+const reviewChecked = computed(() => oneStep.value.filter((group) => !reviewSkipped.value.has(group.normalized_target)))
+function toggleReview(group: TargetGroup) {
+  const next = new Set(reviewSkipped.value)
+  if (next.has(group.normalized_target)) next.delete(group.normalized_target)
+  else next.add(group.normalized_target)
+  reviewSkipped.value = next
+}
+function openReview() {
+  reviewSkipped.value = new Set()
+  reviewing.value = true
+}
 
 function choice(group: TargetGroup) {
   return chosen.value.get(group.normalized_target) || (group.suggestion === 'NONE' ? undefined : group.candidates[0])
@@ -76,8 +91,9 @@ function openSearch(group: TargetGroup) {
   searchResults.value = []
 }
 
+// Resolves true when the decisions were saved.
 async function decide(items: TargetDecisionRequest['items'], message: string) {
-  if (!items.length || !window.confirm(message)) return
+  if (!items.length || !window.confirm(message)) return false
   submitting.value = true
   outcome.value = null
   outcomeError.value = ''
@@ -95,8 +111,10 @@ async function decide(items: TargetDecisionRequest['items'], message: string) {
     }
     outcome.value = { applied, skipped, documents, supplement_run_id: runID }
     await load()
+    return true
   } catch (cause) {
     outcomeError.value = cause instanceof Error ? cause.message : '提交失败'
+    return false
   } finally {
     submitting.value = false
   }
@@ -119,11 +137,12 @@ function reset(group: TargetGroup) {
   void decide([{ normalized_target: group.normalized_target, action: 'RESET' }], text)
 }
 function applyOneStep() {
-  const items = oneStep.value.map((group) => group.suggestion === 'RESOLVABLE'
+  const groups = reviewChecked.value
+  const items = groups.map((group) => group.suggestion === 'RESOLVABLE'
     ? { normalized_target: group.normalized_target, action: 'SUPPLEMENTED' as const }
     : { normalized_target: group.normalized_target, action: 'ALIAS' as const, security_master_id: group.candidates[0].security_master_id })
-  const documents = oneStep.value.reduce((total, group) => total + group.documents, 0)
-  void decide(items, `一次处理 ${items.length} 个唯一匹配或已能识别的名字（涉及约 ${documents} 篇文章）：唯一匹配建立别名，全部排队补分析。确认？`)
+  const documents = groups.reduce((total, group) => total + group.documents, 0)
+  void decide(items, `处理勾选的 ${items.length} 个名字（涉及约 ${documents} 篇文章）：唯一匹配建立别名，全部排队补分析。确认？`).then((saved) => { if (saved) reviewing.value = false })
 }
 </script>
 
@@ -151,7 +170,23 @@ function applyOneStep() {
       <section class="batch-bar">
         <strong>{{ formatNumber(filtered.length, 0) }} 个名字</strong>
         <span class="muted">待处理共 {{ formatNumber(pendingMentions, 0) }} 次提及 · 统计自 {{ overview.since }}</span>
-        <button class="button primary" type="button" :disabled="!oneStep.length || submitting" data-testid="apply-unique" @click="applyOneStep"><CheckCheck :size="16" />一键处理 {{ oneStep.length }} 个唯一项</button>
+        <button class="button primary" type="button" :disabled="!oneStep.length || submitting" data-testid="apply-unique" @click="openReview"><CheckCheck :size="16" />批量处理 {{ oneStep.length }} 个唯一项</button>
+      </section>
+      <section v-if="reviewing" class="panel review-panel" data-testid="unique-review">
+        <header class="panel-header">
+          <div><h2>逐条核对后再处理</h2><p>名字开头唯一匹配也可能是另一家公司（如“京东”不是京东方）。取消勾选不对的，其余建立别名并排队补分析；“现在已能识别”的只补分析。</p></div>
+          <button class="button" type="button" @click="reviewing = false">取消</button>
+        </header>
+        <ul class="review-list">
+          <li v-for="group in oneStep" :key="group.normalized_target">
+            <label><input type="checkbox" :checked="!reviewSkipped.has(group.normalized_target)" @change="toggleReview(group)" />
+              <strong>{{ group.raw_target }}</strong> → {{ group.candidates[0].name }} <small class="muted">{{ group.candidates[0].ts_code }} · {{ basisLabels[group.candidates[0].basis] }} · {{ group.mentions }} 次 / {{ group.documents }} 篇</small></label>
+          </li>
+        </ul>
+        <footer class="pager">
+          <span class="muted">已勾选 {{ reviewChecked.length }} / {{ oneStep.length }}</span>
+          <button class="button primary" type="button" :disabled="!reviewChecked.length || submitting" data-testid="confirm-review" @click="applyOneStep">处理勾选的 {{ reviewChecked.length }} 个</button>
+        </footer>
       </section>
       <p v-if="outcomeError" class="error-banner">{{ outcomeError }}</p>
       <div v-if="outcome" class="notice-banner" data-testid="decision-outcome">
