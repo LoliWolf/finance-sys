@@ -577,3 +577,23 @@ button { color: inherit; }
 .group-swatch { width: 9px; height: 9px; margin-right: 7px; display: inline-block; border-radius: 3px; vertical-align: 1px; }
 .signal-detail { padding: 0 6px 12px; display: grid; gap: 14px; }
 .signal-detail h3 { margin: 4px 15px 2px; font-size: 13px; }
+
+/* Blogger report */
+.desk-strip { margin: -8px 0 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; }
+.desk-chip { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: rgba(82,114,95,.08); color: #3f5e4b; }
+.desk-chip.down { background: rgba(189,103,79,.1); color: #9a4630; border-color: rgba(189,103,79,.3); }
+.check-field { min-height: 40px; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink-soft); cursor: pointer; }
+.batch-bar { position: sticky; top: 78px; z-index: 5; margin-bottom: 16px; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: rgba(250,247,241,.94); backdrop-filter: blur(10px); box-shadow: 0 10px 30px rgba(70,54,38,.06); }
+.batch-bar .field { min-width: 220px; }
+.button.danger { color: #fff8ef; background: #9a4630; border-color: #9a4630; }
+.button.danger:disabled { opacity: .45; }
+.notice-banner { margin-bottom: 16px; padding: 12px 16px; display: grid; gap: 4px; border: 1px solid rgba(82,114,95,.3); border-radius: 12px; background: rgba(82,114,95,.08); font-size: 12px; }
+.blogger-report-table tbody tr { cursor: pointer; }
+.blogger-report-table tbody tr.row-disabled { cursor: default; opacity: .48; }
+.blogger-report-table input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--terracotta-deep); }
+.category-chip { padding: 3px 9px; border-radius: 999px; font-size: 11px; white-space: nowrap; background: var(--paper-deep); color: var(--ink-soft); }
+.category-chip.never_recommended { background: rgba(189,103,79,.14); color: #9a4630; font-weight: 700; }
+.category-chip.recommended { background: rgba(82,114,95,.12); color: #3f5e4b; }
+.profile-link { margin-left: 4px; vertical-align: -1px; }
+.pager { padding: 12px 18px; display: flex; align-items: center; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--line); }
+.operations-log { margin-top: 22px; }

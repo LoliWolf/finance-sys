@@ -70,6 +70,12 @@ const router = createRouter({
       component: () => import('./views/SignalsView.vue'),
       meta: { eyebrow: 'Signal lab', title: '信号回测' },
     },
+    {
+      path: '/blogger-report',
+      name: 'blogger-report',
+      component: () => import('./views/BloggerReportView.vue'),
+      meta: { eyebrow: 'Blogger roster', title: '博主报表' },
+    },
   ],
 })
 

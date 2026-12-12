@@ -1043,3 +1043,81 @@ export interface SignalBacktestResponse {
   groups: SignalGroupReport[]
   benchmark_curve: SignalCurvePoint[]
 }
+
+export type BloggerReportSource = 'ths' | 'eastmoney' | 'xueqiu' | 'openlist'
+export type BloggerCategory = 'RECOMMENDED' | 'NEVER_RECOMMENDED' | 'UNANALYZED' | 'NO_DOCS'
+
+// One desk account (source + platform user id, kept as text: East Money ids exceed
+// JavaScript's safe integers) or OpenList author (user_id is the author name).
+export interface BloggerReportRow {
+  source: BloggerReportSource
+  user_id: string
+  name: string
+  docs: number
+  analyzed_docs: number
+  recommended_docs: number
+  plan_count: number
+  event_count: number
+  untrackable_docs: number
+  first_article_date?: string
+  last_article_date?: string
+  category: BloggerCategory
+  subscribed: boolean
+  enabled: boolean
+  followers_count: number | null
+  pending_count: number
+  profile_url?: string
+  blacklisted: boolean
+  blacklist_reason?: string
+  blacklisted_at?: string
+  blacklistable: boolean
+}
+
+export interface BloggerReportDesk {
+  source: BloggerReportSource
+  label: string
+  reachable: boolean
+  error?: string
+  subscriptions: number
+  blacklisted: number
+}
+
+export interface BloggerBlacklistOperation {
+  id: number
+  batch_id: string
+  source: BloggerReportSource
+  user_id: string
+  screen_name: string
+  reason: string
+  status: 'SUCCEEDED' | 'FAILED'
+  error_message: string
+  created_at: string
+}
+
+export interface BloggerReport {
+  generated_at: string
+  desks: BloggerReportDesk[]
+  rows: BloggerReportRow[]
+  operations: BloggerBlacklistOperation[]
+}
+
+export interface BloggerBlacklistRequest {
+  reason: string
+  items: Array<{ source: BloggerReportSource; user_id: string; screen_name: string }>
+}
+
+export interface BloggerBlacklistSourceResult {
+  source: BloggerReportSource
+  label: string
+  requested: number
+  added: number
+  already_listed: number
+  disabled_subscriptions: number
+  acked_pending: number
+  error?: string
+}
+
+export interface BloggerBlacklistResponse {
+  batch_id: string
+  results: BloggerBlacklistSourceResult[]
+}

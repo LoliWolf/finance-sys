@@ -22,6 +22,9 @@ import (
 // maxAckBatch mirrors the desk's POST /api/acks limit.
 const maxAckBatch = 500
 
+// maxBlacklistBatch mirrors the desk's POST /api/blacklist limit.
+const maxBlacklistBatch = 1000
+
 // Author is the post's author on the source platform.
 type Author struct {
 	ID     int64  `json:"id"`
@@ -151,6 +154,84 @@ func (c *Client) Ack(ctx context.Context, ids []int64, by string) (AckResult, er
 		total.Acked = append(total.Acked, result.Acked...)
 		total.AlreadyAcked = append(total.AlreadyAcked, result.AlreadyAcked...)
 		total.Missing = append(total.Missing, result.Missing...)
+	}
+	return total, nil
+}
+
+// Subscription is one subscribed account from GET /api/subscriptions.
+type Subscription struct {
+	UserID         int64  `json:"user_id"`
+	ScreenName     string `json:"screen_name"`
+	Enabled        bool   `json:"enabled"`
+	Blacklisted    bool   `json:"blacklisted"`
+	FollowersCount int64  `json:"followers_count"`
+	PendingCount   int    `json:"pending_count"`
+	ProfileURL     string `json:"profile_url"`
+}
+
+// Subscriptions lists every subscription, enabled or not.
+func (c *Client) Subscriptions(ctx context.Context) ([]Subscription, error) {
+	var response struct {
+		Items []Subscription `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/subscriptions", nil, nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Items, nil
+}
+
+// BlacklistEntry is an account the desk will never subscribe (again).
+type BlacklistEntry struct {
+	UserID     int64     `json:"user_id"`
+	ScreenName string    `json:"screen_name"`
+	Reason     string    `json:"reason"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// Blacklist lists the desk's blacklist.
+func (c *Client) Blacklist(ctx context.Context) ([]BlacklistEntry, error) {
+	var response struct {
+		Items []BlacklistEntry `json:"items"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/blacklist", nil, nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Items, nil
+}
+
+// BlacklistItem asks the desk to blacklist one account.
+type BlacklistItem struct {
+	UserID     int64  `json:"user_id"`
+	ScreenName string `json:"screen_name"`
+	Reason     string `json:"reason"`
+}
+
+// BlacklistResult counts what the desk changed; listing an account also
+// disables its subscription, and a repeat keeps the earliest entry.
+type BlacklistResult struct {
+	Added                 int `json:"added"`
+	AlreadyListed         int `json:"already_listed"`
+	DisabledSubscriptions int `json:"disabled_subscriptions"`
+}
+
+// AddToBlacklist lists the accounts in batches the desk accepts; each batch
+// is one transaction on the desk.
+func (c *Client) AddToBlacklist(ctx context.Context, items []BlacklistItem) (BlacklistResult, error) {
+	var total BlacklistResult
+	for start := 0; start < len(items); start += maxBlacklistBatch {
+		end := min(start+maxBlacklistBatch, len(items))
+		var response struct {
+			Result *BlacklistResult `json:"result"`
+		}
+		if err := c.do(ctx, http.MethodPost, "/api/blacklist", nil, map[string]any{"items": items[start:end]}, &response); err != nil {
+			return total, err
+		}
+		if response.Result == nil {
+			return total, fmt.Errorf("%s POST /api/blacklist: response has no result", c.name)
+		}
+		total.Added += response.Result.Added
+		total.AlreadyListed += response.Result.AlreadyListed
+		total.DisabledSubscriptions += response.Result.DisabledSubscriptions
 	}
 	return total, nil
 }
