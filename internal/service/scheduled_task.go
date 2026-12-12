@@ -98,6 +98,40 @@ func (s *ScheduledTaskService) Enqueue(ctx context.Context, taskType domain.Sche
 	return false, existing, err
 }
 
+// Get returns one run; dal.ErrNotFound when it does not exist.
+func (s *ScheduledTaskService) Get(ctx context.Context, id int64) (*db_model.ScheduledTaskRun, error) {
+	return dal.ScheduledTaskRuns.QueryByID(ctx, s.db, id)
+}
+
+// CountUnfinishedForDay counts queued or running runs of the types for the
+// local day of dayStart: the daily run plus manual runs queued that day.
+func (s *ScheduledTaskService) CountUnfinishedForDay(ctx context.Context, dayStart time.Time, types ...domain.ScheduledTaskType) (int64, error) {
+	return dal.ScheduledTaskRuns.CountUnfinishedForDay(ctx, s.db, dayStart.Format(time.DateOnly), dayStart.UTC(), types...)
+}
+
+// CountActive counts queued runs of the type and running runs that are not
+// yet older than the claim timeout.
+func (s *ScheduledTaskService) CountActive(ctx context.Context, taskType domain.ScheduledTaskType) (int64, error) {
+	// Without a claim timeout every running row counts as active.
+	runningSince := time.Unix(0, 0).UTC()
+	if cfg := s.currentConfig(); cfg != nil && cfg.Scheduler.ClaimTimeoutMS > 0 {
+		runningSince = s.now().UTC().Add(-time.Duration(cfg.Scheduler.ClaimTimeoutMS) * time.Millisecond)
+	}
+	return dal.ScheduledTaskRuns.CountActiveByType(ctx, s.db, taskType, runningSince)
+}
+
+// ListSince returns runs of the types scheduled at or after since, newest first.
+func (s *ScheduledTaskService) ListSince(ctx context.Context, since time.Time, limit int, types ...domain.ScheduledTaskType) ([]db_model.ScheduledTaskRun, error) {
+	return dal.ScheduledTaskRuns.ListScheduledSince(ctx, s.db, since.UTC(), limit, types...)
+}
+
+func (s *ScheduledTaskService) currentConfig() *config.Config {
+	if s.runtime == nil {
+		return nil
+	}
+	return s.runtime.Config()
+}
+
 func (s *ScheduledTaskService) ClaimAndExecuteNext(ctx context.Context, workerID string, claimTimeout time.Duration, types ...domain.ScheduledTaskType) (bool, error) {
 	run, err := dal.ScheduledTaskRuns.ClaimNextDue(ctx, s.db, workerID, s.now().UTC(), claimTimeout, types...)
 	if errors.Is(err, dal.ErrNotFound) {
@@ -161,6 +195,22 @@ func (s *ScheduledTaskService) execute(ctx context.Context, run *db_model.Schedu
 }
 
 func openListScheduledRunSkipReason(run *db_model.ScheduledTaskRun, cfg *config.Config, now time.Time) (string, error) {
+	var request OpenListDocumentIngestionRequest
+	if len(run.InputJSON) > 0 {
+		if err := json.Unmarshal(run.InputJSON, &request); err != nil {
+			return "", fmt.Errorf("decode OpenList scheduled task input: %w", err)
+		}
+	}
+	if request.Manual {
+		if !cfg.ExternalDocuments.OpenList.Enabled {
+			return "OPENLIST_SOURCE_DISABLED", nil
+		}
+		// A crashed batch must not be reclaimed into another round of model calls.
+		if run.AttemptCount > 1 {
+			return "OPENLIST_ATTEMPT_ALREADY_STARTED", nil
+		}
+		return "", nil
+	}
 	schedule := cfg.Scheduler.OpenListDocumentIngestion
 	if !cfg.Scheduler.Enabled || !schedule.Enabled || !cfg.ExternalDocuments.OpenList.Enabled {
 		return "OPENLIST_SCHEDULE_DISABLED", nil

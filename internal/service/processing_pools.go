@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,8 +27,24 @@ type rateGate struct {
 }
 
 type concurrencyPool struct {
-	name  string
-	slots chan struct{}
+	name    string
+	slots   chan struct{}
+	waiting atomic.Int64
+}
+
+// PoolStats is a point-in-time view of one process-wide pool.
+type PoolStats struct {
+	Capacity int `json:"capacity"`
+	InUse    int `json:"in_use"`
+	Waiting  int `json:"waiting"`
+}
+
+// LLMStats reports the shared analysis pool every document source draws from.
+func (p *ProcessingPools) LLMStats() PoolStats {
+	if p == nil || p.llm == nil {
+		return PoolStats{}
+	}
+	return p.llm.stats()
 }
 
 func NewProcessingPools(ocrMaxConcurrency int, llmMaxConcurrency int) (*ProcessingPools, error) {
@@ -115,10 +132,16 @@ func (g *rateGate) wait(ctx context.Context) error {
 }
 
 func (p *concurrencyPool) acquire(ctx context.Context) (func(), error) {
+	p.waiting.Add(1)
+	defer p.waiting.Add(-1)
 	select {
 	case p.slots <- struct{}{}:
 		return func() { <-p.slots }, nil
 	case <-ctx.Done():
 		return nil, fmt.Errorf("wait for global %s pool: %w", p.name, ctx.Err())
 	}
+}
+
+func (p *concurrencyPool) stats() PoolStats {
+	return PoolStats{Capacity: cap(p.slots), InUse: len(p.slots), Waiting: int(p.waiting.Load())}
 }

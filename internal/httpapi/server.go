@@ -47,6 +47,7 @@ type notificationRunner interface {
 type Server struct {
 	wireDeskRuns       wireDeskRunEnqueuer
 	notifications      notificationRunner
+	operations         operationsService
 	db                 *gorm.DB
 	runtime            *config.Runtime
 	documents          *service.DocumentService
@@ -112,6 +113,7 @@ func NewServer(
 	trading *tradingservice.Service,
 	wireDeskRuns wireDeskRunEnqueuer,
 	notifications notificationRunner,
+	operations operationsService,
 	reloader ConfigReloader,
 	logger *slog.Logger,
 ) *Server {
@@ -134,6 +136,7 @@ func NewServer(
 		trading:            trading,
 		wireDeskRuns:       wireDeskRuns,
 		notifications:      notifications,
+		operations:         operations,
 		reloader:           reloader,
 		logger:             logger,
 		bridgeNonces:       make(map[string]time.Time),
@@ -204,6 +207,8 @@ func (s *Server) Router() http.Handler {
 		r.Post("/admin/external-documents/eastmoney/runs", s.handleEnqueueEastmoneyRun)
 		r.Post("/admin/notifications/{kind}/runs", s.handleNotificationRun)
 		r.Get("/admin/scheduled-task-runs/{id}", s.handleGetScheduledTaskRun)
+		r.Get("/admin/operations/overview", s.handleOperationsOverview)
+		r.Post("/admin/operations/runs/{id}/rerun", s.handleRerunScheduledTask)
 		r.Post("/trading/agent-runs", s.handleCreateTradingAgentRun)
 		r.Get("/trading/agent-runs/{id}", s.handleGetTradingAgentRun)
 		r.Get("/trading/agent-runs/{id}/skill-decisions", s.handleListTradingSkillDecisions)

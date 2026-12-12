@@ -322,46 +322,47 @@
     // RUNNING 超过该时间可被其他实例重新认领；需覆盖最长的正常调度处理时间。
     "claim_timeout_ms": 28800000,
     "security_master_refresh": {
-      // 每天 01:00 先刷新证券和板块主数据，保证 02:00 行情同步能识别新标的。
+      // 每天 00:20 先刷新证券和板块主数据，保证 01:00 起的入库和 00:30 的行情同步能识别新标的。
       "enabled": false,
-      "hour": 1,
-      "minute": 0
+      "hour": 0,
+      "minute": 20
     },
     "stock_daily_previous_day": {
-      // 每天 02:00 创建前一自然日的行情同步任务；非交易日由行情同步结果明确记录为空。
+      // 每天 00:30 创建前一自然日的行情同步任务；非交易日由行情同步结果明确记录为空。
       "enabled": false,
-      "hour": 2,
-      "minute": 0
+      "hour": 0,
+      "minute": 30
     },
     "recommendation_evaluation_recent": {
-      // 每天 04:00 评估所有还有窗口未出结果的推荐（缺指标、未到期、行情缺口，或 calc_version 已变化），不按推荐日回看：
+      // 每天 00:45（行情同步之后）评估所有还有窗口未出结果的推荐（缺指标、未到期、行情缺口，或 calc_version 已变化），不按推荐日回看：
       // 90 个交易日的窗口最长跨约 143 个自然日，晚补的行情也可能让很早的窗口完成。READY 且版本未变化的窗口直接复用。
       "enabled": false,
-      "hour": 4,
-      "minute": 0
+      "hour": 0,
+      "minute": 45
     },
     "openlist_document_ingestion": {
-      // 北京时间每天 05:00 仅启动一次；错过该分钟不在白天补跑，失败文件等次日扫描。
+      // 北京时间每天 07:00 仅启动一次；网盘同步约 00:05 落文件，几分钟即可跑完。错过该分钟不在白天补跑，失败文件等次日扫描。
+      "enabled": false,
+      "hour": 7,
+      "minute": 0
+    },
+    "xueqiu_document_ingestion": {
+      // 北京时间每天 05:00 读取订阅台全部待 ACK 原创帖；独立调度通道。错过该分钟不补跑，帖子留在队列等次日。
       "enabled": false,
       "hour": 5,
       "minute": 0
     },
-    "xueqiu_document_ingestion": {
-      // 北京时间每天 04:00 读取订阅台全部待 ACK 原创帖；独立调度通道，不阻塞 05:00 的 OpenList。错过该分钟不补跑，帖子留在队列等次日。
-      "enabled": false,
-      "hour": 4,
-      "minute": 0
-    },
     "ths_document_ingestion": {
-      // 北京时间每天 06:00 读取同花顺订阅台全部待 ACK 内容并全部 ACK；独立 ths 调度通道，不等雪球跑完。错过该分钟不补跑，内容留在队列等次日。
+      // 北京时间每天 01:00 读取同花顺订阅台全部待 ACK 内容并全部 ACK；量最大所以排第一个，独立 ths 调度通道。错过该分钟不补跑，内容留在队列等次日。
+      // 四个来源每两小时启动一个；前一个没跑完时与后一个共用 processing.llm_max_concurrency 全局分析并发池，总并发不会超。
       "enabled": false,
-      "hour": 6,
+      "hour": 1,
       "minute": 0
     },
     "eastmoney_document_ingestion": {
-      // 北京时间每天 07:00 独立 eastmoney 通道执行；错过启动分钟不补跑，待 ACK 留到次日。
+      // 北京时间每天 03:00 独立 eastmoney 通道执行；错过启动分钟不补跑，待 ACK 留到次日。
       "enabled": false,
-      "hour": 7,
+      "hour": 3,
       "minute": 0
     },
     "consensus_notification": {
@@ -375,6 +376,12 @@
       "enabled": false,
       "hour": 8,
       "minute": 30
+    },
+    "notification_ingestion_deadline": {
+      // 两类推送到点时，若当天任一文档入库任务仍在排队或运行，就先等它跑完，但最晚等到该时间（之后照常推送并发告警）。
+      "enabled": false,
+      "hour": 9,
+      "minute": 15
     }
   },
   "notifications": {
@@ -409,6 +416,22 @@
       "min_article_count": 3,
       "recommendation_lookback_days": 3,
       "max_items": 30
+    },
+    "alerts": {
+      // 运维告警：与推送同一 ntfy 服务、单独主题（topic 必须与 ntfy.topic 不同）；每条告警只发一次。
+      // 覆盖：定时任务失败或到点未启动、入库有失败文章、评估失败、行情同步异常、订阅台连不上、推送等到截止时间仍有入库未完成、OpenList 缺上一交易日目录。
+      // check_interval_seconds：巡检间隔；openlist_check：几点检查上一交易日目录是否已到；
+      // market_missing_spike_ratio：行情同步缺失数超过前 7 次中位数的倍数才告警（停牌股和场外基金代码每天都会缺一部分，属正常）。
+      "enabled": false,
+      "topic": "financesys-alerts",
+      "priority": 4,
+      "check_interval_seconds": 60,
+      "openlist_check": {
+        "enabled": false,
+        "hour": 7,
+        "minute": 30
+      },
+      "market_missing_spike_ratio": 1.5
     }
   },
   "trading": {

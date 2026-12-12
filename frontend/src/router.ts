@@ -58,6 +58,12 @@ const router = createRouter({
       component: () => import('./views/SimulationTradingView.vue'),
       meta: { eyebrow: 'Paper trading ledger', title: '模拟交易' },
     },
+    {
+      path: '/operations',
+      name: 'operations',
+      component: () => import('./views/OperationsView.vue'),
+      meta: { eyebrow: 'Operations monitor', title: '运行监控' },
+    },
   ],
 })
 

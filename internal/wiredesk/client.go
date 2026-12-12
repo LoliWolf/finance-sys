@@ -110,6 +110,31 @@ func (c *Client) Pending(ctx context.Context, afterID int64, limit int) (Page, e
 	return page, nil
 }
 
+// Stats is the subscription and queue summary of a desk's /api/stats.
+type Stats struct {
+	Subscriptions int        `json:"subscriptions"`
+	Enabled       int        `json:"enabled"`
+	Articles      int        `json:"articles"`
+	Pending       int        `json:"pending"`
+	Acked         int        `json:"acked"`
+	NextPollAt    *time.Time `json:"next_poll_at"`
+	LastRunAt     *time.Time `json:"last_run_at"`
+}
+
+// Stats reads the desk summary; an error also means the desk is unreachable.
+func (c *Client) Stats(ctx context.Context) (Stats, error) {
+	var response struct {
+		Stats *Stats `json:"stats"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/stats", nil, nil, &response); err != nil {
+		return Stats{}, err
+	}
+	if response.Stats == nil {
+		return Stats{}, fmt.Errorf("%s GET /api/stats: response has no stats", c.name)
+	}
+	return *response.Stats, nil
+}
+
 // Ack marks posts as consumed; ids are sent in batches the desk accepts.
 func (c *Client) Ack(ctx context.Context, ids []int64, by string) (AckResult, error) {
 	var total AckResult

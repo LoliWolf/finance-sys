@@ -336,6 +336,48 @@ button { color: inherit; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 50% { opacity: .35; } }
 
+/* Operations monitor */
+.ops-timeline { list-style: none; margin: 0; padding: 4px 0; }
+.ops-step { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 15px 21px; border-bottom: 1px solid rgba(56,48,39,.09); animation: ops-rise .45s ease both; }
+.ops-step:last-child { border-bottom: 0; }
+.ops-step:nth-child(2) { animation-delay: .04s; } .ops-step:nth-child(3) { animation-delay: .08s; } .ops-step:nth-child(4) { animation-delay: .12s; }
+.ops-step:nth-child(5) { animation-delay: .16s; } .ops-step:nth-child(6) { animation-delay: .2s; } .ops-step:nth-child(n+7) { animation-delay: .24s; }
+.ops-step.is-missing { background: linear-gradient(90deg, rgba(181,77,67,.07), transparent 70%); }
+.ops-step.is-disabled, .ops-step.is-waiting { opacity: .62; }
+.ops-time { font-family: "Iowan Old Style", "Songti SC", Georgia, serif; font-size: 21px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; }
+.ops-step-body { min-width: 0; }
+.ops-step-body h3 { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 14px; }
+.ops-step-body p { margin: 6px 0 0; color: var(--ink-soft); font-size: 11px; }
+.ops-group { color: #9a9186; font-size: 10px; font-weight: 600; letter-spacing: .04em; }
+.ops-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ops-chip { padding: 3px 8px; border-radius: 999px; color: #655e54; background: #eee8dd; font-size: 10px; font-weight: 600; }
+.ops-chip.is-bad { color: #a04a41; background: #f4dfdc; }
+.ops-error { margin-top: 8px; padding: 8px 10px; border-radius: 9px; color: #923e34; background: #f5e3de; font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.ops-bad { color: var(--negative); }
+.ops-rerun { min-height: 32px; padding: 0 11px; font-size: 12px; }
+.ops-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; padding: 16px 18px 18px; }
+.ops-card { padding: 14px 15px; border: 1px solid var(--line); border-radius: 13px; background: rgba(255,255,255,.4); }
+.ops-card.is-down { border-color: rgba(181,77,67,.32); background: rgba(244,223,220,.45); }
+.ops-card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.ops-card-value { margin: 12px 0 4px; font-family: "Iowan Old Style", "Songti SC", Georgia, serif; font-size: 26px; line-height: 1.1; }
+.ops-card-value small { font-family: inherit; font-size: 11px; color: var(--ink-soft); }
+.ops-card p.muted { margin: 0; font-size: 11px; }
+.ops-grid td { text-align: center; }
+.ops-grid td:first-child { text-align: left; }
+.ops-cell { position: relative; display: inline-block; width: 18px; height: 18px; border-radius: 6px; border: 1px dashed rgba(56,48,39,.22); }
+.ops-cell-succeeded { border: 0; background: #8dbba1; }
+.ops-cell-failed { border: 0; background: #c8655b; }
+.ops-cell-running { border: 0; background: #7a9fbe; animation: ops-pulse 1.4s ease-in-out infinite; }
+.ops-cell-queued { border: 0; background: #d7b77c; }
+.ops-cell-skipped { border: 0; background: #cfc8bd; }
+.ops-cell sup { position: absolute; top: -7px; right: -9px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; color: #fff8ef; background: var(--terracotta-deep); font-size: 9px; line-height: 14px; }
+.ops-alerts { max-height: 460px; overflow: auto; }
+.ops-alert { padding: 14px 21px; border-bottom: 1px solid rgba(56,48,39,.09); }
+.ops-alert:last-child { border-bottom: 0; }
+.ops-alert p { margin: 6px 0 4px; color: var(--ink-soft); font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
+@keyframes ops-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes ops-pulse { 50% { opacity: .45; } }
+
 @media (max-width: 1260px) {
   .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .span-4, .span-5, .span-6, .span-7, .span-8 { grid-column: span 6; }
@@ -389,6 +431,9 @@ button { color: inherit; }
   .runtime-meta { grid-column: 2; justify-self: start; }
   .account-caption { align-items: flex-start; flex-direction: column; gap: 8px; }
   .trade-day-header { align-items: flex-start; flex-direction: column; }
+  .ops-step { grid-template-columns: 46px minmax(0, 1fr); padding: 14px 16px; }
+  .ops-time { font-size: 17px; }
+  .ops-rerun { grid-column: 2; justify-self: start; }
   .trade-date-control, .trade-date-control input { width: 100%; }
   .daily-trade-summary { grid-template-columns: 1fr; }
   .report-toolbar > div .button { flex: 1 1 auto; }

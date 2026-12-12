@@ -22,6 +22,31 @@ func (*ExternalDocumentIngestionDML) QueryByDocumentID(ctx context.Context, db *
 	return rows, err
 }
 
+// ExternalDocumentDailyCount counts ingestion rows per local discovery day,
+// source, ingestion status and the linked document's status ("" when the
+// document does not exist yet).
+type ExternalDocumentDailyCount struct {
+	Day             string
+	SourceType      int32
+	IngestionStatus int32
+	DocumentStatus  string
+	Count           int64
+}
+
+// DailyCounts groups rows discovered at or after since by local day. The
+// application stores UTC instants, so utcOffsetSeconds shifts them into the
+// configured timezone before taking the date.
+func (*ExternalDocumentIngestionDML) DailyCounts(ctx context.Context, db *gorm.DB, since time.Time, utcOffsetSeconds int) ([]ExternalDocumentDailyCount, error) {
+	var rows []ExternalDocumentDailyCount
+	err := db.WithContext(ctx).Raw(`SELECT DATE_FORMAT(DATE_ADD(e.discovered_at, INTERVAL ? SECOND), '%Y-%m-%d') AS day,
+		e.source_type, e.status AS ingestion_status, COALESCE(d.status, '') AS document_status, COUNT(*) AS count
+		FROM external_document_ingestions e
+		LEFT JOIN documents d ON d.id = e.document_id
+		WHERE e.discovered_at >= ?
+		GROUP BY day, e.source_type, e.status, document_status`, utcOffsetSeconds, since.UTC()).Scan(&rows).Error
+	return rows, err
+}
+
 func (*ExternalDocumentIngestionDML) FinishDocumentRetry(ctx context.Context, db *gorm.DB, id int64, succeeded bool, message string) error {
 	values := map[string]any{"status": 6, "last_error": message, "updated_at": gorm.Expr("CURRENT_TIMESTAMP")}
 	if succeeded {

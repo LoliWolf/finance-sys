@@ -724,3 +724,134 @@ export interface TradingDashboard {
   orders: TradingDashboardOrder[]
   position_cycles: TradingDashboardCycle[]
 }
+
+export interface OperationPoolStats {
+  capacity: number
+  in_use: number
+  waiting: number
+}
+
+export interface OperationScheduleEntry {
+  task_type: number
+  key: string
+  label: string
+  group: 'market' | 'ingestion' | 'notification'
+  enabled: boolean
+  time: string
+  rerunnable: boolean
+}
+
+export interface OperationRun {
+  id: number
+  task_type: number
+  label: string
+  task_key: string
+  manual: boolean
+  status: string
+  scheduled_at: string
+  started_at: string | null
+  finished_at: string | null
+  duration_seconds: number | null
+  error?: string
+  summary: Record<string, string | number | boolean>
+}
+
+export interface OperationSourceDay {
+  date: string
+  discovered: number
+  planned: number
+  invalid: number
+  failed: number
+  in_progress: number
+}
+
+export interface OperationSource {
+  source_type: number
+  source: string
+  label: string
+  days: OperationSourceDay[]
+}
+
+export interface DeskStatus {
+  source: string
+  label: string
+  enabled: boolean
+  reachable: boolean
+  stats?: {
+    subscriptions: number
+    enabled: number
+    articles: number
+    pending: number
+    acked: number
+    next_poll_at: string | null
+    last_run_at: string | null
+  }
+  error?: string
+  checked_at: string
+}
+
+export interface OpenListStatus {
+  enabled: boolean
+  latest_date?: string
+  latest_file_count: number
+  latest_modified_at?: string
+  expected_date?: string
+  behind: boolean
+  error?: string
+  checked_at: string
+}
+
+export interface OperationMarketSync {
+  id: number
+  trade_date: string
+  trading_day: boolean
+  status: string
+  missing_count: number
+  upserted_count: number
+  finished_at: string | null
+  error?: string
+}
+
+export interface OperationEvaluationRun {
+  id: number
+  run_type: string
+  status: string
+  target_event_count: number
+  evaluated_event_count: number
+  pending_count: number
+  incomplete_count: number
+  failed_count: number
+  started_at: string | null
+  finished_at: string | null
+  error?: string
+}
+
+export interface OperationAlert {
+  id: number
+  rule: string
+  title: string
+  body: string
+  status: string
+  detected_at: string
+  sent_at: string | null
+  error?: string
+}
+
+export interface OperationsOverview {
+  generated_at: string
+  timezone: string
+  days: number
+  llm_pool: OperationPoolStats
+  llm_max_qps: number
+  schedule: OperationScheduleEntry[]
+  digest_deadline?: string
+  runs: OperationRun[]
+  sources: OperationSource[]
+  desks: DeskStatus[]
+  openlist: OpenListStatus
+  market_syncs: OperationMarketSync[]
+  evaluation_runs: OperationEvaluationRun[]
+  alerts_enabled: boolean
+  alert_topic?: string
+  alerts: OperationAlert[]
+}

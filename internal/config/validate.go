@@ -178,6 +178,9 @@ func Validate(cfg *Config) error {
 			validateDailySchedule("scheduler.top_blogger_notification", cfg.Scheduler.TopBloggerNotification, require)
 			require(cfg.Notifications.TopBloggers.Enabled, "notifications.top_bloggers must be enabled when scheduler.top_blogger_notification is enabled")
 		}
+		if cfg.Scheduler.NotificationIngestionDeadline.Enabled {
+			validateDailySchedule("scheduler.notification_ingestion_deadline", cfg.Scheduler.NotificationIngestionDeadline, require)
+		}
 	}
 	validateNotifications(cfg, require)
 	if cfg.Trading.Enabled || strings.TrimSpace(cfg.Trading.Provider) != "" {
@@ -424,6 +427,20 @@ func validateNotifications(cfg *Config, require func(bool, string)) {
 		require(top.MinArticleCount >= 1, "notifications.top_bloggers.min_article_count must be positive when enabled")
 		require(top.RecommendationLookbackDays >= 1 && top.RecommendationLookbackDays <= 30, "notifications.top_bloggers.recommendation_lookback_days must be in [1,30] when enabled")
 		require(top.MaxItems >= 1 && top.MaxItems <= 100, "notifications.top_bloggers.max_items must be in [1,100] when enabled")
+	}
+	alerts := cfg.Notifications.Alerts
+	if alerts.Enabled {
+		baseURL := strings.TrimSpace(ntfy.BaseURL)
+		require(strings.HasPrefix(baseURL, "http://") || strings.HasPrefix(baseURL, "https://"), "notifications.ntfy.base_url must start with http:// or https:// when notifications.alerts is enabled")
+		require(ntfy.RequestTimeoutMS > 0 && ntfy.RequestTimeoutMS <= 60000, "notifications.ntfy.request_timeout_ms must be in (0,60000] when notifications.alerts is enabled")
+		require(ntfyTopicPattern.MatchString(alerts.Topic), "notifications.alerts.topic must be 1-64 letters, digits, - or _ when enabled")
+		require(alerts.Topic != ntfy.Topic, "notifications.alerts.topic must differ from notifications.ntfy.topic")
+		require(alerts.Priority >= 1 && alerts.Priority <= 5, "notifications.alerts.priority must be in [1,5] when enabled")
+		require(alerts.CheckIntervalSeconds >= 30 && alerts.CheckIntervalSeconds <= 3600, "notifications.alerts.check_interval_seconds must be in [30,3600] when enabled")
+		if alerts.OpenListCheck.Enabled {
+			validateDailySchedule("notifications.alerts.openlist_check", alerts.OpenListCheck, require)
+		}
+		require(alerts.MarketMissingSpikeRatio >= 1, "notifications.alerts.market_missing_spike_ratio must be at least 1 when enabled")
 	}
 }
 

@@ -447,7 +447,7 @@ func TestValidateTHSDocumentSource(t *testing.T) {
 	}
 	cfg := load()
 	require.NoError(t, config.Validate(&cfg))
-	require.Equal(t, 6, cfg.Scheduler.THSDocumentIngestion.Hour, "the example schedules the THS run at 06:00")
+	require.Equal(t, 1, cfg.Scheduler.THSDocumentIngestion.Hour, "the example schedules the THS run at 01:00")
 	require.Equal(t, "同花顺", cfg.ExternalDocuments.THS.Institution)
 
 	for name, mutate := range map[string]func(*config.Config){
@@ -487,7 +487,7 @@ func TestValidateEastmoneyDocumentSource(t *testing.T) {
 	}
 	cfg := load()
 	require.NoError(t, config.Validate(&cfg))
-	require.Equal(t, 7, cfg.Scheduler.EastmoneyDocumentIngestion.Hour, "the example schedules the Eastmoney run at 07:00")
+	require.Equal(t, 3, cfg.Scheduler.EastmoneyDocumentIngestion.Hour, "the example schedules the Eastmoney run at 03:00")
 	require.Equal(t, "东方财富", cfg.ExternalDocuments.Eastmoney.Institution)
 
 	for name, mutate := range map[string]func(*config.Config){
@@ -573,4 +573,39 @@ func TestValidateBenchmarkAndRankingSorts(t *testing.T) {
 	}
 	cfg.Evaluation.RecommendationPerformance.Ranking.DefaultSort = "win_rate_upper"
 	require.ErrorContains(t, config.Validate(&cfg), "default_sort is unsupported")
+}
+
+func TestValidateOperationAlertsAndDigestDeadline(t *testing.T) {
+	cfg := exampleConfig(t)
+	cfg.Notifications.Ntfy.BaseURL = "http://127.0.0.1:30012"
+	cfg.Notifications.Ntfy.RequestTimeoutMS = 15000
+	cfg.Notifications.Alerts = config.OperationAlertConfig{
+		Enabled: true, Topic: "financesys-alerts", Priority: 4, CheckIntervalSeconds: 60,
+		OpenListCheck:           config.DailyTaskScheduleConfig{Enabled: true, Hour: 7, Minute: 30},
+		MarketMissingSpikeRatio: 1.5,
+	}
+	require.NoError(t, config.Validate(&cfg))
+
+	broken := cfg
+	broken.Notifications.Alerts.Topic = cfg.Notifications.Ntfy.Topic
+	require.ErrorContains(t, config.Validate(&broken), "notifications.alerts.topic must differ")
+
+	broken = cfg
+	broken.Notifications.Alerts.CheckIntervalSeconds = 5
+	require.ErrorContains(t, config.Validate(&broken), "check_interval_seconds")
+
+	broken = cfg
+	broken.Notifications.Alerts.MarketMissingSpikeRatio = 0.5
+	require.ErrorContains(t, config.Validate(&broken), "market_missing_spike_ratio")
+
+	broken = cfg
+	broken.Notifications.Alerts.OpenListCheck.Hour = 24
+	require.ErrorContains(t, config.Validate(&broken), "notifications.alerts.openlist_check.hour")
+
+	broken = cfg
+	broken.Scheduler.Enabled = true
+	broken.Scheduler.PollIntervalMS = 1000
+	broken.Scheduler.ClaimTimeoutMS = 1000
+	broken.Scheduler.NotificationIngestionDeadline = config.DailyTaskScheduleConfig{Enabled: true, Hour: 9, Minute: 60}
+	require.ErrorContains(t, config.Validate(&broken), "scheduler.notification_ingestion_deadline.minute")
 }

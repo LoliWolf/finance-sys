@@ -505,6 +505,28 @@ CREATE TABLE `notification_deliveries` (
   KEY `idx_notification_delivery_run` (`scheduled_task_run_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+-- operation_alerts: operational problems published to the alert ntfy topic.
+-- dedupe_key sends every alert at most once; FAILED deliveries are retried.
+CREATE TABLE `operation_alerts` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `rule` varchar(32) NOT NULL,
+  `dedupe_key` varchar(160) NOT NULL,
+  `title` varchar(255) NOT NULL,
+  `body` text NOT NULL,
+  `status` varchar(16) NOT NULL DEFAULT 'PENDING',
+  `attempt_count` int NOT NULL DEFAULT 0,
+  `message_id` varchar(64) NOT NULL DEFAULT '',
+  `error_message` varchar(512) NOT NULL DEFAULT '',
+  `detected_at` timestamp(3) NOT NULL,
+  `sent_at` timestamp(3) NULL DEFAULT NULL,
+  `created_at` timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_operation_alerts_dedupe` (`dedupe_key`),
+  KEY `idx_operation_alerts_detected` (`detected_at`),
+  KEY `idx_operation_alerts_retry` (`status`,`attempt_count`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 -- external_document_ingestions: per-source object journal used before and
 -- after documents.sha256 de-duplication. source_type and status are numeric
 -- domain enums; document_id remains nullable until the download is ingested.
