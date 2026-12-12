@@ -93,6 +93,8 @@ func main() {
 			return "notification_delivery"
 		case "operation_alerts":
 			return "operation_alert"
+		case "blogger_blacklist_operations":
+			return "blogger_blacklist_operation"
 		case "external_document_ingestions":
 			return "external_document_ingestion"
 		case "trading_agent_runs":
@@ -245,6 +247,7 @@ func main() {
 		g.GenerateModelAs("operation_alerts", "OperationAlert",
 			gen.FieldType("sent_at", "*time.Time"),
 		),
+		g.GenerateModelAs("blogger_blacklist_operations", "BloggerBlacklistOperation"),
 		g.GenerateModelAs("external_document_ingestions", "ExternalDocumentIngestion",
 			gen.FieldRename("source_path_hash", "SourcePathHash"),
 			gen.FieldRename("content_sha256", "ContentSHA256"),
