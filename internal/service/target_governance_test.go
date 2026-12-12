@@ -67,6 +67,7 @@ func TestTargetSuggestions(t *testing.T) {
 		{"科创芯片设计ETF银华", TargetSuggestionUnique, []string{"589350.SH:ETF_MANAGER"}},
 		{"科创50ETF", TargetSuggestionCandidates, []string{"588000.SH:ETF_INDEX", "588080.SH:ETF_INDEX"}},
 		{"科创50ETF易方达", TargetSuggestionUnique, []string{"588080.SH:ETF_MANAGER"}},
+		{"科创50ETF易方达联接C", TargetSuggestionCandidates, []string{"588080.SH:ETF_INDEX"}},
 		// Proxies, boards and name endings always wait for the operator.
 		{"科创50", TargetSuggestionCandidates, []string{"588000.SH:ETF_INDEX"}},
 		{"昇腾", TargetSuggestionCandidates, []string{"BK1060.DC:SECTOR"}},

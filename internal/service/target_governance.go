@@ -402,8 +402,11 @@ func (x *securityIndex) etfCandidates(text string) []TargetCandidate {
 			}
 		}
 		basis := "ETF_INDEX"
-		if len(managed) > 0 {
+		// A feeder fund (联接基金) tracks the ETF but is another product.
+		if len(managed) > 0 && !strings.Contains(text, "联接") {
 			byIndex, basis = managed, "ETF_MANAGER"
+		} else if len(managed) > 0 {
+			byIndex = managed
 		}
 		candidates := make([]TargetCandidate, 0, len(byIndex))
 		for _, etf := range byIndex {

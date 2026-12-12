@@ -609,3 +609,7 @@ button { color: inherit; }
 .candidate-search input { width: 160px; }
 .governance-actions { white-space: nowrap; }
 .governance-actions .button { min-height: 32px; margin: 0 6px 6px 0; padding: 0 11px; font-size: 12px; }
+.review-panel { margin-bottom: 18px; }
+.review-list { max-height: 420px; margin: 0; padding: 0 21px; overflow-y: auto; list-style: none; columns: 2 360px; column-gap: 24px; }
+.review-list li { padding: 5px 0; break-inside: avoid; font-size: 12px; }
+.review-list label { display: flex; align-items: baseline; gap: 7px; cursor: pointer; }
