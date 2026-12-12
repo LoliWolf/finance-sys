@@ -465,17 +465,17 @@ func dailyScheduledAt(now time.Time, hour int, minute int) time.Time {
 }
 
 // holdDigestsForIngestion keeps the morning digests waiting while any of
-// today's document ingestion runs is still queued or running, so the digest
-// includes that run's recommendations, but never past the configured deadline.
-// A source that never started today (disabled, or its start minute was missed)
-// does not hold anything.
+// today's document ingestion runs (daily or manual) is still queued or
+// running, so the digest includes their recommendations, but never past the
+// configured deadline. A source that never started today does not hold
+// anything.
 func (s *AutomaticScheduler) holdDigestsForIngestion(ctx context.Context, cfg *config.Config, now time.Time) (bool, error) {
 	deadline := cfg.Scheduler.NotificationIngestionDeadline
 	if !deadline.Enabled || !now.Before(dailyScheduledAt(now, deadline.Hour, deadline.Minute)) {
 		return false, nil
 	}
 	today := now.Format(time.DateOnly)
-	unfinished, err := s.tasks.CountUnfinished(ctx, today, ingestionTaskTypes...)
+	unfinished, err := s.tasks.CountUnfinishedForDay(ctx, dailyScheduledAt(now, 0, 0), ingestionTaskTypes...)
 	if err != nil {
 		return false, fmt.Errorf("check unfinished document ingestion before the digests: %w", err)
 	}

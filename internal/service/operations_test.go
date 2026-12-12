@@ -80,6 +80,10 @@ func TestMissingTaskAlertsWaitForTheGraceAndTheDigestDeadline(t *testing.T) {
 	started := []db_model.ScheduledTaskRun{taskRun(1, domain.ScheduledTaskTypeTHSDocuments, "2026-12-14", "RUNNING", nil, nil, nil)}
 	require.Empty(t, missingTaskAlerts(cfg, started, clock(day, 1, 20)))
 
+	manual := taskRun(2, domain.ScheduledTaskTypeTHSDocuments, "manual-20261213T175500.000000000Z", "SUCCEEDED", nil, nil, nil)
+	manual.ScheduledAt = clock(day, 1, 55)
+	require.Empty(t, missingTaskAlerts(cfg, []db_model.ScheduledTaskRun{manual}, clock(day, 3, 0)), "a manual run today counts as today's run")
+
 	// The digest may legitimately wait until 09:15, so it only counts as
 	// missing 15 minutes after the deadline.
 	require.Len(t, missingTaskAlerts(cfg, started, clock(day, 9, 20)), 0)

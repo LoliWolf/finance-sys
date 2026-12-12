@@ -58,12 +58,14 @@ func taskTypeValues(types []domain.ScheduledTaskType) []uint16 {
 	return values
 }
 
-// CountUnfinishedByKey counts queued or running runs of the types that carry
-// this task key (daily runs are keyed by their date).
-func (*ScheduledTaskRunDML) CountUnfinishedByKey(ctx context.Context, db *gorm.DB, taskKey string, types ...domain.ScheduledTaskType) (int64, error) {
+// CountUnfinishedForDay counts queued or running runs of the types that belong
+// to one day: the daily run keyed by that date plus manual runs queued at or
+// after dayStart.
+func (*ScheduledTaskRunDML) CountUnfinishedForDay(ctx context.Context, db *gorm.DB, taskKey string, dayStart time.Time, types ...domain.ScheduledTaskType) (int64, error) {
 	var count int64
 	err := db.WithContext(ctx).Model(&db_model.ScheduledTaskRun{}).
-		Where("task_key = ? AND task_type IN ? AND status IN ?", taskKey, taskTypeValues(types), []string{"QUEUED", "RUNNING"}).
+		Where("task_type IN ? AND status IN ?", taskTypeValues(types), []string{"QUEUED", "RUNNING"}).
+		Where("task_key = ? OR (task_key LIKE ? AND scheduled_at >= ?)", taskKey, "manual-%", dayStart).
 		Count(&count).Error
 	return count, err
 }

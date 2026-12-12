@@ -103,9 +103,10 @@ func (s *ScheduledTaskService) Get(ctx context.Context, id int64) (*db_model.Sch
 	return dal.ScheduledTaskRuns.QueryByID(ctx, s.db, id)
 }
 
-// CountUnfinished counts queued or running runs of the types with this key.
-func (s *ScheduledTaskService) CountUnfinished(ctx context.Context, taskKey string, types ...domain.ScheduledTaskType) (int64, error) {
-	return dal.ScheduledTaskRuns.CountUnfinishedByKey(ctx, s.db, taskKey, types...)
+// CountUnfinishedForDay counts queued or running runs of the types for the
+// local day of dayStart: the daily run plus manual runs queued that day.
+func (s *ScheduledTaskService) CountUnfinishedForDay(ctx context.Context, dayStart time.Time, types ...domain.ScheduledTaskType) (int64, error) {
+	return dal.ScheduledTaskRuns.CountUnfinishedForDay(ctx, s.db, dayStart.Format(time.DateOnly), dayStart.UTC(), types...)
 }
 
 // CountActive counts queued runs of the type and running runs that are not

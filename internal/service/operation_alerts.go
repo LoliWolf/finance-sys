@@ -105,6 +105,16 @@ func recentlyFinished(run db_model.ScheduledTaskRun, now time.Time) bool {
 	return run.FinishedAt != nil && now.Sub(*run.FinishedAt) <= alertLookback
 }
 
+// runOfDay reports whether the run belongs to the local day of now: the daily
+// run keyed by that date, or a manual run queued that day.
+func runOfDay(run db_model.ScheduledTaskRun, now time.Time) bool {
+	today := now.Format(time.DateOnly)
+	if run.TaskKey == today {
+		return true
+	}
+	return strings.HasPrefix(run.TaskKey, "manual-") && run.ScheduledAt.In(now.Location()).Format(time.DateOnly) == today
+}
+
 func operationLabel(taskType domain.ScheduledTaskType) string {
 	if task, ok := operationTaskByType(taskType); ok {
 		return task.label
@@ -172,7 +182,7 @@ func missingTaskAlerts(cfg *config.Config, runs []db_model.ScheduledTaskRun, now
 	today := now.Format(time.DateOnly)
 	seen := map[domain.ScheduledTaskType]bool{}
 	for _, run := range runs {
-		if run.TaskKey == today {
+		if runOfDay(run, now) {
 			seen[domain.ScheduledTaskType(run.TaskType)] = true
 		}
 	}
@@ -231,7 +241,7 @@ func digestDeadlineAlerts(cfg *config.Config, runs []db_model.ScheduledTaskRun, 
 	var unfinished []string
 	for _, run := range runs {
 		taskType := domain.ScheduledTaskType(run.TaskType)
-		if run.TaskKey != today || !isIngestionTaskType(taskType) {
+		if !runOfDay(run, now) || !isIngestionTaskType(taskType) {
 			continue
 		}
 		if run.FinishedAt == nil || run.FinishedAt.After(*digestStart) {

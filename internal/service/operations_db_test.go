@@ -95,6 +95,24 @@ func TestDigestsDoNotWaitWithoutADeadline(t *testing.T) {
 	require.EqualValues(t, 2, digests())
 }
 
+func TestDigestsAlsoWaitForTodaysManualIngestion(t *testing.T) {
+	scheduler, tasks, cfg, at, digests := digestGateFixture(t)
+	ctx := context.Background()
+	_, manual, err := tasks.Enqueue(ctx, domain.ScheduledTaskTypeTHSDocuments, "manual-20261213T175500.000000000Z", at(1, 55), WireDeskIngestionRequest{Manual: true})
+	require.NoError(t, err)
+	setRunStatus(t, tasks, manual.ID, ScheduledTaskStatusRunning)
+	// A manual run queued yesterday does not count for today.
+	_, old, err := tasks.Enqueue(ctx, domain.ScheduledTaskTypeXueqiuDocuments, "manual-20261212T100000.000000000Z", at(18, 0).AddDate(0, 0, -2), WireDeskIngestionRequest{Manual: true})
+	require.NoError(t, err)
+	setRunStatus(t, tasks, old.ID, ScheduledTaskStatusRunning)
+
+	require.NoError(t, scheduler.enqueueDueTasks(ctx, cfg, at(8, 40)))
+	require.Zero(t, digests())
+	setRunStatus(t, tasks, manual.ID, ScheduledTaskStatusSucceeded)
+	require.NoError(t, scheduler.enqueueDueTasks(ctx, cfg, at(8, 41)))
+	require.EqualValues(t, 2, digests())
+}
+
 func TestRerunTaskRepeatsTheRunAsAManualRun(t *testing.T) {
 	scheduler, tasks, cfg, now := openListScheduleFixture(t)
 	cfg.ExternalDocuments.THS = config.WireDeskDocumentSourceConfig{Enabled: true}
