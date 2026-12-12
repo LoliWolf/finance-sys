@@ -1,0 +1,76 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import SignalsView from './SignalsView.vue'
+
+const mocks = vi.hoisted(() => ({ signalsToday: vi.fn(), signalBacktest: vi.fn(), performanceMeta: vi.fn(), push: vi.fn() }))
+vi.mock('../api/client', () => ({ api: mocks }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
+
+const windows = (avg: number) => [1, 3, 5, 10].map((window_days) => ({ window_days, sample_count: 4, pending_count: 1, missing_count: 0, win_count: 2, win_rate: 0.5, avg_return_ratio: avg, median_return_ratio: avg, excess_sample_count: 4, avg_excess_return_ratio: avg / 2, beat_rate: 0.5 }))
+const item = (ts_code: string, status: 'READY' | 'PENDING' = 'READY') => ({ ts_code, name: `名${ts_code}`, entry_date: '2026-12-02', return_ratio: status === 'READY' ? 0.021 : null, excess_return_ratio: status === 'READY' ? 0.01 : null, benchmark_return_ratio: 0.011, status })
+const group = (key: string, label: string, items: ReturnType<typeof item>[]) => ({
+  key, label, signal_days: 1, item_count: items.length, windows: windows(0.02),
+  curve: [{ date: '2026-12-02', equity: 1.01, positions: 1 }], days: [{ date: '2026-12-02', item_count: items.length, sample_count: 1, avg_return_ratio: 0.02, avg_excess_return_ratio: 0.01, items: key === 'pool' ? undefined : items }],
+})
+
+describe('signal lab', () => {
+  const wrappers: VueWrapper[] = []
+  beforeEach(() => {
+    vi.resetAllMocks()
+    mocks.performanceMeta.mockResolvedValue({ windows: [1, 5], default_window_days: 5, default_min_sample_count: 5, default_sort: 'win_rate', sorts: [], benchmark_ts_code: '510300.SH', benchmark_name: '沪深300ETF', quote_source: 'TUSHARE', calc_version: 'v4', benchmarks: [{ ts_code: '510300.SH', name: '沪深300ETF', default: true }], sources: [] })
+    mocks.signalsToday.mockResolvedValue({
+      date: '2026-12-13', generated_at: '2026-12-13T07:00:00+08:00', ingestion_deadline: '09:15',
+      entries: [
+        { kind: 'CONSENSUS', label: '多人共识', status: 'PREVIEW', scheduled_time: '08:30', result: { kind: 'CONSENSUS', dry_run: true, sent: false, items: [{ symbol: '600001.SH', security_name: '一号', blogger_count: 7, recommend_date: '2026-12-12' }], truncated_count: 3 } },
+        { kind: 'TOP_BLOGGER', label: '高胜率博主', status: 'SENT', scheduled_time: '08:30', finished_at: '2026-12-13T00:30:05Z', result: { kind: 'TOP_BLOGGER', dry_run: false, sent: true, items: [{ symbol: '600003.SH', security_name: '三号', blogger_id: 7, recommend_date: '2026-12-12' }], truncated_count: 0, bloggers: [{ rank: 1, blogger_id: 7, blogger_name: '高手', evaluated_count: 9, win_count: 6, win_rate: 0.67, evaluated_article_count: 4, article_win_count: 3, article_win_rate: 0.75, article_win_rate_lower: 0.3, beat_rate: null, new_count: 1 }] } },
+      ],
+    })
+    mocks.signalBacktest.mockResolvedValue({
+      params: { date_from: '2026-11-14', date_to: '2026-12-13', hold_days: 5, top_n: 3, ranking_lookback_days: 30, ranking_window_days: 5, min_article_count: 3, recommendation_lookback_days: 3, min_bloggers: 5, consensus_lookback_days: 3, cooldown_days: 7, consensus_time: '08:30', top_blogger_time: '08:30' },
+      benchmark_ts_code: '510300.SH', latest_session: '2026-12-11', hold_days: 5, windows: [1, 3, 5, 10],
+      groups: [group('actual_consensus', '实际推送 · 多人共识', [item('600001.SH')]), group('replay_consensus', '规则回放 · 多人共识', [item('600002.SH', 'PENDING')]), group('pool', '同期全部新推荐', [])],
+      benchmark_curve: [{ date: '2026-12-02', equity: 1.0, positions: 1 }],
+    })
+  })
+  afterEach(() => {
+    for (const wrapper of wrappers.splice(0)) wrapper.unmount()
+  })
+  function render() {
+    const wrapper = mount(SignalsView, { global: { stubs: { ChartPanel: true } } })
+    wrappers.push(wrapper)
+    return wrapper
+  }
+
+  it('shows the preview before the push and the pushed digest after it', async () => {
+    const wrapper = render()
+    await flushPromises()
+    const consensus = wrapper.get('[data-testid="today-CONSENSUS"]').text()
+    expect(consensus).toContain('预览 · 08:30 推送')
+    expect(consensus).toContain('一号 600001.SH')
+    expect(consensus).toContain('7 位博主')
+    expect(consensus).toContain('另有 3 只')
+    const top = wrapper.get('[data-testid="today-TOP_BLOGGER"]')
+    expect(top.text()).toContain('已推送 08:30')
+    expect(top.text()).toContain('三号 600003.SH')
+    await top.get('.link-button').trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith('/bloggers/7')
+  })
+
+  it('compares the groups and lists the selected day', async () => {
+    const wrapper = render()
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenCalledWith(expect.objectContaining({ hold_days: 5, date_from: '', benchmark: '' }))
+    const summary = wrapper.get('[data-testid="signal-summary"]').text()
+    expect(summary).toContain('实际推送 · 多人共识')
+    expect(summary).toContain('同期全部新推荐')
+    const detail = wrapper.get('[data-testid="signal-day-detail"]').text()
+    expect(detail).toContain('名600001.SH')
+    expect(detail).toContain('未到期')
+    expect(detail).not.toContain('同期全部新推荐')
+
+    await wrapper.findAll('.segmented button').find((button) => button.text() === '前 5')?.trigger('click')
+    await wrapper.findAll('.segmented button').find((button) => button.text() === '10 日')?.trigger('click')
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ hold_days: 10, top_n: 5, date_from: '2026-11-14', date_to: '2026-12-13' }))
+  })
+})

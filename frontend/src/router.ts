@@ -64,6 +64,12 @@ const router = createRouter({
       component: () => import('./views/OperationsView.vue'),
       meta: { eyebrow: 'Operations monitor', title: '运行监控' },
     },
+    {
+      path: '/signals',
+      name: 'signals',
+      component: () => import('./views/SignalsView.vue'),
+      meta: { eyebrow: 'Signal lab', title: '信号回测' },
+    },
   ],
 })
 

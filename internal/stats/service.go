@@ -49,6 +49,9 @@ type metricRow struct {
 	BenchmarkReturnRatio    *float64
 	EntryDate               *time.Time
 	ExitDate                *time.Time
+	// AvailableAt is when the source document was stored, as the database keeps
+	// it (Asia/Shanghai wall clock labelled UTC); only the signal history sets it.
+	AvailableAt time.Time `gorm:"-"`
 }
 
 type recommendationLedgerMetricRow struct {
@@ -97,6 +100,12 @@ func (s *Service) bloggerRankings(ctx context.Context, filter Filter, exportLimi
 	if err != nil {
 		return nil, err
 	}
+	return rankBloggerRows(filter, rows, exportLimit)
+}
+
+// rankBloggerRows ranks the metric rows already selected by the normalized
+// filter; the point-in-time replay feeds it rows as they stood on one day.
+func rankBloggerRows(filter Filter, rows []metricRow, exportLimit int) (*BloggerRankingResponse, error) {
 	type bloggerAggregate struct {
 		name        string
 		institution string

@@ -28,6 +28,9 @@ const (
 	// A pushed recommendation never repeats; the lookup only needs to reach
 	// past the recommendation lookback.
 	topBloggerDeliveryMemory = 90 * 24 * time.Hour
+	// signalsPagePath is where a digest message opens: today's signals next to
+	// their backtest.
+	signalsPagePath = "/signals"
 )
 
 type NotificationPublisher interface {
@@ -40,6 +43,26 @@ type notificationStats interface {
 	RecentRecommendations(context.Context, []int64, time.Time, string) ([]stats.RecentRecommendation, error)
 }
 
+// deliveryLedger answers which item keys of a kind went out since a time;
+// replays keep their own ledger instead of the delivery table.
+type deliveryLedger interface {
+	DeliveredSince(ctx context.Context, kind string, itemKeys []string, since time.Time) (map[string]struct{}, error)
+}
+
+type dbDeliveryLedger struct{ db *gorm.DB }
+
+func (l dbDeliveryLedger) DeliveredSince(ctx context.Context, kind string, itemKeys []string, since time.Time) (map[string]struct{}, error) {
+	deliveries, err := dal.NotificationDeliveries.QueryDeliveredSince(ctx, l.db, kind, itemKeys, since)
+	if err != nil {
+		return nil, err
+	}
+	keys := make(map[string]struct{}, len(deliveries))
+	for key := range deliveries {
+		keys[key] = struct{}{}
+	}
+	return keys, nil
+}
+
 // NotificationService pushes the multi-blogger consensus digest and the new
 // recommendations of the best recent bloggers to ntfy as separate messages.
 // The delivery ledger makes every item go out once.
@@ -47,13 +70,14 @@ type NotificationService struct {
 	db        *gorm.DB
 	runtime   *config.Runtime
 	stats     notificationStats
+	ledger    deliveryLedger
 	publisher NotificationPublisher
 	logger    *slog.Logger
 	now       func() time.Time
 }
 
 func NewNotificationService(db *gorm.DB, runtime *config.Runtime, statsService notificationStats, publisher NotificationPublisher, logger *slog.Logger) *NotificationService {
-	return &NotificationService{db: db, runtime: runtime, stats: statsService, publisher: publisher, logger: logger, now: time.Now}
+	return &NotificationService{db: db, runtime: runtime, stats: statsService, ledger: dbDeliveryLedger{db: db}, publisher: publisher, logger: logger, now: time.Now}
 }
 
 // NotificationTaskInput is the scheduled task input; manual runs skip the
@@ -189,7 +213,7 @@ func (s *NotificationService) consensusDigest(ctx context.Context, cfg *config.C
 	for _, candidate := range candidates {
 		keys = append(keys, candidate.TSCode)
 	}
-	delivered, err := dal.NotificationDeliveries.QueryDeliveredSince(ctx, s.db, NotificationKindConsensus, keys, now.Add(-time.Duration(consensus.CooldownDays)*24*time.Hour))
+	delivered, err := s.ledger.DeliveredSince(ctx, NotificationKindConsensus, keys, now.Add(-time.Duration(consensus.CooldownDays)*24*time.Hour))
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +245,7 @@ func (s *NotificationService) consensusDigest(ctx context.Context, cfg *config.C
 	}
 	result.Title = fmt.Sprintf("多人共识 · %d月%d日", now.Month(), now.Day())
 	result.Body = body.String()
-	result.message = s.message(cfg, result.Title, result.Body, []string{"busts_in_silhouette"}, "/securities", nil)
+	result.message = s.message(cfg, result.Title, result.Body, []string{"busts_in_silhouette"}, signalsPagePath, nil)
 	return result, nil
 }
 
@@ -259,7 +283,7 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 	for _, recommendation := range recommendations {
 		keys = append(keys, recommendation.DedupeKey)
 	}
-	delivered, err := dal.NotificationDeliveries.QueryDeliveredSince(ctx, s.db, NotificationKindTopBlogger, keys, now.Add(-topBloggerDeliveryMemory))
+	delivered, err := s.ledger.DeliveredSince(ctx, NotificationKindTopBlogger, keys, now.Add(-topBloggerDeliveryMemory))
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +412,7 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 		}
 		actions = append(actions, ntfy.Action{Action: "view", Label: truncateRunes(blogger.BloggerName, 10), URL: fmt.Sprintf("/bloggers/%d", blogger.BloggerID)})
 	}
-	result.message = s.message(cfg, result.Title, result.Body, []string{"trophy"}, "/", actions)
+	result.message = s.message(cfg, result.Title, result.Body, []string{"trophy"}, signalsPagePath, actions)
 	return result, nil
 }
 

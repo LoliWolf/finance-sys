@@ -908,3 +908,138 @@ export interface OperationsOverview {
   alert_topic?: string
   alerts: OperationAlert[]
 }
+
+// One digest item as pushed or previewed; consensus items carry blogger_count,
+// top-blogger items the blogger and the recommendation.
+export interface NotificationItem {
+  symbol: string
+  security_name: string
+  blogger_id?: number
+  blogger_name?: string
+  recommendation_event_id?: number
+  recommend_date?: string
+  blogger_count?: number
+}
+
+export interface NotificationBlogger {
+  rank: number
+  blogger_id: number
+  blogger_name: string
+  evaluated_count: number
+  win_count: number
+  win_rate: number
+  evaluated_article_count: number
+  article_win_count: number
+  article_win_rate: number
+  article_win_rate_lower: number | null
+  beat_rate: number | null
+  new_count: number
+}
+
+export interface NotificationResult {
+  kind: string
+  dry_run: boolean
+  sent: boolean
+  message_id?: string
+  skip_reason?: string
+  title?: string
+  body?: string
+  items: NotificationItem[]
+  truncated_count: number
+  bloggers?: NotificationBlogger[]
+}
+
+export type SignalTodayStatus = 'SENT' | 'NOTHING_NEW' | 'SKIPPED' | 'WAITING' | 'PREVIEW' | 'FAILED' | 'DISABLED'
+
+export interface SignalTodayEntry {
+  kind: 'CONSENSUS' | 'TOP_BLOGGER'
+  label: string
+  status: SignalTodayStatus
+  scheduled_time: string
+  run_id?: number
+  finished_at?: string
+  error?: string
+  result?: NotificationResult
+}
+
+export interface SignalToday {
+  date: string
+  generated_at: string
+  ingestion_deadline?: string
+  entries: SignalTodayEntry[]
+}
+
+export interface SignalWindowStats {
+  window_days: number
+  sample_count: number
+  pending_count: number
+  missing_count: number
+  win_count: number
+  win_rate: number | null
+  avg_return_ratio: number | null
+  median_return_ratio: number | null
+  excess_sample_count: number
+  avg_excess_return_ratio: number | null
+  beat_rate: number | null
+}
+
+export interface SignalCurvePoint {
+  date: string
+  equity: number
+  positions: number
+}
+
+export interface SignalItemOutcome {
+  ts_code: string
+  name: string
+  entry_date: string
+  return_ratio: number | null
+  excess_return_ratio: number | null
+  benchmark_return_ratio: number | null
+  status: 'READY' | 'PENDING' | 'MISSING'
+}
+
+export interface SignalDayStats {
+  date: string
+  item_count: number
+  sample_count: number
+  avg_return_ratio: number | null
+  avg_excess_return_ratio: number | null
+  items?: SignalItemOutcome[]
+}
+
+export interface SignalGroupReport {
+  key: 'actual_consensus' | 'actual_top_blogger' | 'replay_consensus' | 'replay_top_blogger' | 'pool'
+  label: string
+  signal_days: number
+  item_count: number
+  windows: SignalWindowStats[]
+  curve: SignalCurvePoint[]
+  days: SignalDayStats[]
+}
+
+export interface SignalBacktestParams {
+  date_from: string
+  date_to: string
+  hold_days: number
+  top_n: number
+  ranking_lookback_days: number
+  ranking_window_days: number
+  min_article_count: number
+  recommendation_lookback_days: number
+  min_bloggers: number
+  consensus_lookback_days: number
+  cooldown_days: number
+  consensus_time: string
+  top_blogger_time: string
+}
+
+export interface SignalBacktestResponse {
+  params: SignalBacktestParams
+  benchmark_ts_code: string
+  latest_session: string
+  hold_days: number
+  windows: number[]
+  groups: SignalGroupReport[]
+  benchmark_curve: SignalCurvePoint[]
+}

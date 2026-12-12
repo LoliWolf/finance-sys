@@ -367,6 +367,7 @@ onMounted(initialize)
             <button class="button" type="button" :disabled="persistenceLoading" @click="loadPersistence()"><RefreshCw :size="16" :class="{ spin: persistenceLoading }" />重新检验</button>
           </div>
           <p v-if="persistenceError" class="error-banner">{{ persistenceError }}</p>
+          <p v-else-if="persistence && !persistence.folds.length" class="muted persistence-empty" data-testid="persistence-empty">当前条件下还没有完整的一折：至少要有 {{ persistence.rank_days + persistence.test_days + persistence.window_days - 1 }} 个交易日已出结果的数据（排名期 + 检验期 + 评价窗口 − 1）。来源刚接入时可以先缩短排名期，或改用 1 日窗口。</p>
           <div v-else-if="persistence" class="table-wrap">
             <table class="data-table">
               <thead><tr><th>排名依据</th><th>可检验折数</th><th>平均参与博主</th><th>平均相关系数</th><th>相关为正的折</th><th>单折显著 正 / 负</th><th>t 值 / 门槛</th><th>排名前 1/3 检验期</th><th>排名后 1/3 检验期</th><th>全部参与博主</th><th>结论</th></tr></thead>
