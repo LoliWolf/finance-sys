@@ -76,6 +76,12 @@ const router = createRouter({
       component: () => import('./views/BloggerReportView.vue'),
       meta: { eyebrow: 'Blogger roster', title: '博主报表' },
     },
+    {
+      path: '/target-governance',
+      name: 'target-governance',
+      component: () => import('./views/TargetGovernanceView.vue'),
+      meta: { eyebrow: 'Target governance', title: '标的治理' },
+    },
   ],
 })
 

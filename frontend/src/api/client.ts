@@ -22,6 +22,10 @@ import type {
   SecurityRankingResponse,
   SignalBacktestResponse,
   SignalToday,
+  TargetCandidate,
+  TargetDecisionRequest,
+  TargetDecisionResponse,
+  TargetGovernanceOverview,
   TradingDashboard,
 } from './types'
 import type { PageExportSnapshot, PageReportKind } from '../reports/types'
@@ -91,6 +95,11 @@ export const api = {
   evaluationRun: (id: number) => request<EvaluationRun>(`/admin/evaluations/recommendations/runs/${id}`),
   uploadDocument: (form: FormData) => request<Record<string, unknown>>('/documents/upload', { method: 'POST', body: form }),
   operationsOverview: (query: Query = {}) => request<OperationsOverview>(`/admin/operations/overview${queryString(query)}`, { cache: 'no-store' }),
+  targetGovernance: (query: Query = {}) => request<TargetGovernanceOverview>(`/admin/target-governance${queryString(query)}`, { cache: 'no-store' }),
+  searchTargetSecurities: (q: string) => request<{ items: TargetCandidate[] }>(`/admin/target-governance/securities${queryString({ q })}`),
+  decideTargets: (payload: TargetDecisionRequest) => request<TargetDecisionResponse>('/admin/target-governance/decisions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  }),
   bloggerReport: () => request<BloggerReport>('/admin/blogger-report', { cache: 'no-store' }),
   blacklistBloggers: (payload: BloggerBlacklistRequest) => request<BloggerBlacklistResponse>('/admin/blogger-report/blacklist', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),

@@ -95,6 +95,8 @@ func main() {
 			return "operation_alert"
 		case "blogger_blacklist_operations":
 			return "blogger_blacklist_operation"
+		case "target_governance_decisions":
+			return "target_governance_decision"
 		case "external_document_ingestions":
 			return "external_document_ingestion"
 		case "trading_agent_runs":
@@ -248,6 +250,11 @@ func main() {
 			gen.FieldType("sent_at", "*time.Time"),
 		),
 		g.GenerateModelAs("blogger_blacklist_operations", "BloggerBlacklistOperation"),
+		g.GenerateModelAs("target_governance_decisions", "TargetGovernanceDecision",
+			gen.FieldRename("ts_code", "TSCode"),
+			gen.FieldType("security_master_id", "*int64"),
+			gen.FieldType("supplement_task_run_id", "*int64"),
+		),
 		g.GenerateModelAs("external_document_ingestions", "ExternalDocumentIngestion",
 			gen.FieldRename("source_path_hash", "SourcePathHash"),
 			gen.FieldRename("content_sha256", "ContentSHA256"),

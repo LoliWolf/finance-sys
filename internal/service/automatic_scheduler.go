@@ -134,7 +134,7 @@ func (s *AutomaticScheduler) Run(ctx context.Context) {
 		return
 	}
 	var lanes sync.WaitGroup
-	for _, lane := range []string{"enqueue", "general", "trading", "xueqiu", "ths", "eastmoney", "notify"} {
+	for _, lane := range []string{"enqueue", "general", "trading", "xueqiu", "ths", "eastmoney", "notify", "supplement"} {
 		lanes.Add(1)
 		go func(lane string) { defer lanes.Done(); s.runLane(ctx, lane) }(lane)
 	}
@@ -205,6 +205,10 @@ func (s *AutomaticScheduler) runLane(ctx context.Context, lane string) {
 				// The morning digests must not queue behind a long OpenList run.
 				if lane == "notify" {
 					types = []domain.ScheduledTaskType{domain.ScheduledTaskTypeConsensusNotification, domain.ScheduledTaskTypeTopBloggerNotification}
+				}
+				// Target supplements run model analyses for an hour or more.
+				if lane == "supplement" {
+					types = []domain.ScheduledTaskType{domain.ScheduledTaskTypeTargetSupplement}
 				}
 				for n := 0; n < maxScheduledTasksPerTick; n++ {
 					var claimed bool
