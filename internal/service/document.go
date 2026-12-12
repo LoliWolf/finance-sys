@@ -308,10 +308,10 @@ func (s *DocumentService) analyzeDocumentUnlocked(ctx context.Context, documentI
 	s.logger.InfoContext(ctx, "document service analyze candidate assembly success", "document_id", documentID, "parse_run_id", parseRun.ID, "trackable_intent_count", len(trackableIntents), "raw_intent_count", len(intents))
 
 	plans := make([]domain.CandidatePlan, 0, len(trackableIntents))
-	sectorIntents := make([]domain.TrackablePlanIntent, 0, len(trackableIntents))
+	eventOnlyIntents := make([]domain.TrackablePlanIntent, 0, len(trackableIntents))
 	for _, intent := range trackableIntents {
-		if intent.AssetType == domain.AssetTypeSector {
-			sectorIntents = append(sectorIntents, intent)
+		if eventOnlyIntent(intent) {
+			eventOnlyIntents = append(eventOnlyIntents, intent)
 			continue
 		}
 		s.logger.DebugContext(ctx, "document service analyze generate plan", "document_id", documentID, "ts_code", intent.TSCode, "raw_symbol", intent.RawSymbol, "direction", intent.Direction, "confidence", intent.Confidence)
@@ -321,7 +321,7 @@ func (s *DocumentService) analyzeDocumentUnlocked(ctx context.Context, documentI
 		plans = append(plans, plan)
 	}
 
-	savedPlans, err := s.replacePlansByDocumentID(ctx, *document, plans, sectorIntents, tradeDate, parseRun.ID, resolutionRun, analysis, intents, resolutions)
+	savedPlans, err := s.replacePlansByDocumentID(ctx, *document, plans, eventOnlyIntents, tradeDate, parseRun.ID, resolutionRun, analysis, intents, resolutions)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "document service analyze replace plans failed", "document_id", documentID, "error", err.Error())
 		if obsErr := s.observer.FinishFailed(ctx, s.db, resolutionRun, analysis, intents, resolutions, err, "PERSIST_FAILED"); obsErr != nil {
@@ -548,11 +548,11 @@ func (s *DocumentService) analyzeWithObservation(ctx context.Context, document d
 	return result, err
 }
 
-func (s *DocumentService) replacePlansByDocumentID(ctx context.Context, document domain.Document, plans []domain.CandidatePlan, sectorIntents []domain.TrackablePlanIntent, recommendDate time.Time, parseRunID int64, resolutionRun *db_model.InstrumentResolutionRun, analysis AnalysisObservation, intents []domain.PlanIntent, resolutions []domain.InstrumentResolution) ([]domain.CandidatePlan, error) {
+func (s *DocumentService) replacePlansByDocumentID(ctx context.Context, document domain.Document, plans []domain.CandidatePlan, eventOnlyIntents []domain.TrackablePlanIntent, recommendDate time.Time, parseRunID int64, resolutionRun *db_model.InstrumentResolutionRun, analysis AnalysisObservation, intents []domain.PlanIntent, resolutions []domain.InstrumentResolution) ([]domain.CandidatePlan, error) {
 	var items []domain.CandidatePlan
 	err := s.runDocumentTransaction(ctx, document.ID, "replace plans", func(tx *gorm.DB) error {
 		items = make([]domain.CandidatePlan, 0, len(plans))
-		if err := dal.RecommendationEvents.DeleteDirectSectorEventsByDocumentID(ctx, tx, document.ID); err != nil {
+		if err := dal.RecommendationEvents.DeleteDirectEventsByDocumentID(ctx, tx, document.ID, eventOnlyAssetTypes); err != nil {
 			return err
 		}
 		if err := dal.TradeCandidatePlans.DeleteByDocumentID(ctx, tx, document.ID); err != nil {
@@ -565,8 +565,8 @@ func (s *DocumentService) replacePlansByDocumentID(ctx context.Context, document
 			}
 			items = append(items, *item)
 		}
-		for _, intent := range sectorIntents {
-			if _, err := s.upsertRecommendationEventForSector(ctx, tx, document, parseRunID, intent, recommendDate); err != nil {
+		for _, intent := range eventOnlyIntents {
+			if _, err := s.upsertRecommendationEventForTrackedIntent(ctx, tx, document, parseRunID, intent, recommendDate); err != nil {
 				return err
 			}
 		}

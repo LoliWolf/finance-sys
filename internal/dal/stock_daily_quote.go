@@ -71,6 +71,36 @@ func (*StockDailyQuoteDML) QueryByTSCodeRange(ctx context.Context, db *gorm.DB, 
 	return models, nil
 }
 
+// QuoteDateBounds is the first and last stored session of one code.
+type QuoteDateBounds struct {
+	TSCode    string    `gorm:"column:ts_code"`
+	FirstDate time.Time `gorm:"column:first_date"`
+	LastDate  time.Time `gorm:"column:last_date"`
+}
+
+// QueryDateBounds returns the stored session range of each code that has
+// quotes from the source.
+func (*StockDailyQuoteDML) QueryDateBounds(ctx context.Context, db *gorm.DB, tsCodes []string, source string) (map[string]QuoteDateBounds, error) {
+	const queryBatchSize = 500
+	result := make(map[string]QuoteDateBounds, len(tsCodes))
+	for start := 0; start < len(tsCodes); start += queryBatchSize {
+		var rows []QuoteDateBounds
+		err := db.WithContext(ctx).
+			Model(&db_model.StockDailyQuote{}).
+			Select("ts_code, MIN(trade_date) AS first_date, MAX(trade_date) AS last_date").
+			Where("source = ? AND ts_code IN ?", source, tsCodes[start:min(start+queryBatchSize, len(tsCodes))]).
+			Group("ts_code").
+			Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			result[row.TSCode] = row
+		}
+	}
+	return result, nil
+}
+
 // QueryPriceBarsByTSCodeRange returns only the daily OHLC and ex-rights
 // reference close in trade-date order. Evaluation loads whole histories, so it
 // must not carry the raw Tushare payload of every row.

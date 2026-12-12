@@ -281,32 +281,13 @@ type embeddedSecurityCode struct {
 
 // findEmbeddedSecurityCode returns the single security code written inside a
 // folded raw target such as "科创半导体ETF华夏(588170)", "$九阳股份(SZ002242)$" or
-// "半导体(BK1036)", plus the remaining name text. Different codes in one target
-// mean it is not one security.
+// "半导体(BK1036)", or a five-digit HK code ("腾讯控股(00700.HK)"), plus the
+// remaining name text. Different codes in one target mean it is not one
+// security.
 func findEmbeddedSecurityCode(value string) (embeddedSecurityCode, string, bool) {
-	var found []embeddedSecurityCode
-	for _, loc := range embeddedDigitRunRe.FindAllStringIndex(value, -1) {
-		if loc[1]-loc[0] != 6 {
-			continue
-		}
-		code := embeddedSecurityCode{symbol: value[loc[0]:loc[1]], start: loc[0], end: loc[1]}
-		exchange := ""
-		if code.start >= 2 && isExchangeCode(value[code.start-2:code.start]) {
-			exchange = strings.ToUpper(value[code.start-2 : code.start])
-			code.start -= 2
-		}
-		if code.end+3 <= len(value) && value[code.end] == '.' && isExchangeCode(value[code.end+1:code.end+3]) {
-			suffix := strings.ToUpper(value[code.end+1 : code.end+3])
-			if exchange != "" && exchange != suffix {
-				return embeddedSecurityCode{}, "", false
-			}
-			exchange = suffix
-			code.end += 3
-		}
-		if exchange != "" {
-			code.tsCode = code.symbol + "." + exchange
-		}
-		found = append(found, code)
+	found, ok := embeddedDigitCodes(value, 6)
+	if !ok {
+		return embeddedSecurityCode{}, "", false
 	}
 	for _, loc := range embeddedSectorCodeRe.FindAllStringIndex(value, -1) {
 		if loc[1] < len(value) && value[loc[1]] >= '0' && value[loc[1]] <= '9' {
@@ -314,6 +295,13 @@ func findEmbeddedSecurityCode(value string) (embeddedSecurityCode, string, bool)
 		}
 		symbol := strings.ToUpper(value[loc[0] : loc[0]+6])
 		found = append(found, embeddedSecurityCode{symbol: symbol, tsCode: symbol + ".DC", start: loc[0], end: loc[1]})
+	}
+	if len(found) == 0 {
+		// A five-digit HK code counts only when no A-share or board code is
+		// written, so a number beside one is not read as a second code.
+		if found, ok = embeddedDigitCodes(value, 5); !ok {
+			return embeddedSecurityCode{}, "", false
+		}
 	}
 	if len(found) == 0 {
 		return embeddedSecurityCode{}, "", false
@@ -344,6 +332,53 @@ func findEmbeddedSecurityCode(value string) (embeddedSecurityCode, string, bool)
 		return r
 	}, rest.String())
 	return chosen, residual, true
+}
+
+// embeddedDigitCodes finds the codes of one length in value, with the exchange
+// written before ("SZ002242") or after ("00700.HK") them; false when the two
+// disagree.
+func embeddedDigitCodes(value string, digits int) ([]embeddedSecurityCode, bool) {
+	var found []embeddedSecurityCode
+	for _, loc := range embeddedDigitRunRe.FindAllStringIndex(value, -1) {
+		if loc[1]-loc[0] != digits {
+			continue
+		}
+		code := embeddedSecurityCode{symbol: value[loc[0]:loc[1]], start: loc[0], end: loc[1]}
+		if digits == 5 && !standaloneHKDigits(value, loc[0], loc[1]) {
+			continue
+		}
+		exchange := ""
+		if code.start >= 2 && isExchangeCodeFor(value[code.start-2:code.start], digits) {
+			exchange = strings.ToUpper(value[code.start-2 : code.start])
+			code.start -= 2
+		}
+		if code.end+3 <= len(value) && value[code.end] == '.' && isExchangeCodeFor(value[code.end+1:code.end+3], digits) {
+			suffix := strings.ToUpper(value[code.end+1 : code.end+3])
+			if exchange != "" && exchange != suffix {
+				return nil, false
+			}
+			exchange = suffix
+			code.end += 3
+		}
+		if exchange != "" {
+			code.tsCode = code.symbol + "." + exchange
+		}
+		found = append(found, code)
+	}
+	return found, true
+}
+
+// standaloneHKDigits rejects five digits glued to letters ("BK10361"), except
+// the HK prefix of "HK00700".
+func standaloneHKDigits(value string, start int, end int) bool {
+	if start > 0 && isASCIILetter(value[start-1]) && !(start >= 2 && strings.EqualFold(value[start-2:start], "HK")) {
+		return false
+	}
+	return end >= len(value) || !isASCIILetter(value[end])
+}
+
+func isASCIILetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 // embeddedCodeNameMatches rejects a code whose security does not carry the
@@ -389,6 +424,15 @@ func isExchangeCode(value string) bool {
 	default:
 		return false
 	}
+}
+
+// isExchangeCodeFor matches the exchange written beside a code: six-digit
+// codes list in Shanghai, Shenzhen or Beijing, five-digit ones in Hong Kong.
+func isExchangeCodeFor(value string, digits int) bool {
+	if digits == 5 {
+		return strings.EqualFold(value, "HK")
+	}
+	return isExchangeCode(value)
 }
 
 func longestFirst(values []string) []string {

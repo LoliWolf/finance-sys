@@ -263,6 +263,14 @@
       "preserve_raw_units": true,
       "store_raw_content": true,
       "missing_item_mark_enabled": true
+    },
+    "hk": {
+      "enabled": false,
+      "quote_source": "TUSHARE_HK",
+      "benchmark_ts_code": "HSI",
+      "basic_fields": ["ts_code", "name", "fullname", "enname", "market", "list_status", "list_date", "delist_date"],
+      "track_days": 200,
+      "backfill_days": 10
     }
   },
   "evaluation": {
@@ -348,6 +356,11 @@
       "enabled": false,
       "hour": 8,
       "minute": 30
+    },
+    "hk_daily_sync": {
+      "enabled": false,
+      "hour": 0,
+      "minute": 35
     },
     "notification_ingestion_deadline": {
       "enabled": false,

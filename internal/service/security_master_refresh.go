@@ -33,6 +33,9 @@ type SecurityMasterRefreshResponse struct {
 	UpsertedCount  int            `json:"upserted_count"`
 	AliasCount     int            `json:"alias_count"`
 	TokenAlias     string         `json:"token_alias"`
+	// HKUpsertedCount counts the listed HK stocks stored; zero while HK
+	// tracking is off.
+	HKUpsertedCount int `json:"hk_upserted_count"`
 }
 
 type securityMasterAliasCandidate struct {
@@ -129,6 +132,14 @@ func (s *MarketDataService) RefreshSecurityMaster(ctx context.Context, request S
 		return nil, err
 	}
 
+	var hkModels []db_model.SecurityMaster
+	var hkErr error
+	if cfg.HK.Enabled {
+		var hkFetched int
+		hkModels, _, hkFetched, hkErr = s.fetchHKSecurityMaster(ctx, tokens, cfg.HK, asOfDate)
+		fetchedCounts["hk_l"] = hkFetched
+	}
+
 	aliasCount := 0
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := dal.SecurityMasters.UpsertBatch(ctx, tx, allModels, 500); err != nil {
@@ -156,18 +167,37 @@ func (s *MarketDataService) RefreshSecurityMaster(ctx context.Context, request S
 		if err := dal.SecurityMasters.DeactivateMissingBySourceAndAssetType(ctx, tx, SecurityMasterSourceTushare, "ETF", uniqueStrings(fetchedCodes["ETF"])); err != nil {
 			return err
 		}
-		return dal.SecurityMasters.DeactivateMissingBySourceAndAssetType(ctx, tx, SecurityMasterSourceTushareDC, "SECTOR", uniqueStrings(fetchedCodes["SECTOR"]))
+		if err := dal.SecurityMasters.DeactivateMissingBySourceAndAssetType(ctx, tx, SecurityMasterSourceTushareDC, "SECTOR", uniqueStrings(fetchedCodes["SECTOR"])); err != nil {
+			return err
+		}
+		switch {
+		case !cfg.HK.Enabled:
+			return deactivateHKSecurityMaster(ctx, tx)
+		case hkErr == nil:
+			// Stored after the A-share snapshot so HK spellings yield to its
+			// names and aliases.
+			hkAliases, err := persistHKSecurityMaster(ctx, tx, hkModels, domesticSecurityTerms(stored, aliases, maintained))
+			aliasCount += hkAliases
+			return err
+		}
+		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("persist security master snapshot: %w", err)
 	}
+	if hkErr != nil {
+		// The A-share, ETF and board snapshot is stored; HK stocks keep the last
+		// good snapshot. Failing the run raises the operations alert.
+		return nil, fmt.Errorf("A 股、ETF、板块主数据已刷新，港股主数据未刷新：%w", hkErr)
+	}
 
 	return &SecurityMasterRefreshResponse{
-		AsOfDate:       asOfDate.Format(time.DateOnly),
-		SectorDataDate: sectorDataDate.Format(time.DateOnly),
-		FetchedCounts:  fetchedCounts,
-		UpsertedCount:  len(allModels),
-		AliasCount:     aliasCount,
-		TokenAlias:     tokenAlias,
+		AsOfDate:        asOfDate.Format(time.DateOnly),
+		SectorDataDate:  sectorDataDate.Format(time.DateOnly),
+		FetchedCounts:   fetchedCounts,
+		UpsertedCount:   len(allModels),
+		AliasCount:      aliasCount,
+		TokenAlias:      tokenAlias,
+		HKUpsertedCount: len(hkModels),
 	}, nil
 }
 
@@ -538,6 +568,8 @@ func exchangeFromProviderTSCode(tsCode string) string {
 			return "BSE"
 		case "DC":
 			return "DC"
+		case "HK":
+			return "HKEX"
 		}
 	}
 	return ""

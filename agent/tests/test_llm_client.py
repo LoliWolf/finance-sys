@@ -608,3 +608,25 @@ def _chat_completion_payload(raw_symbol: str):
             }
         ]
     }
+
+
+def test_llm_client_normalizes_raw_symbol_with_hong_kong_code():
+    def handler(request: httpx.Request) -> httpx.Response:
+        intent = {
+            "intent_id": "intent-1",
+            "raw_symbol": "腾讯控股(00700.HK)",
+            "direction": "LONG",
+            "reference_price": 0,
+            "reference_price_note": "price_missing_in_text",
+            "thesis": "source text supports recommendation",
+            "evidence": [{"chunk_index": 0, "text": "source evidence"}],
+            "risks": [],
+            "confidence": 0.8,
+        }
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"raw_intents": [intent]})}}]})
+
+    client = LLMClient(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+
+    intents = client.extract_raw_intents("recommend 腾讯控股(00700.HK)", max_intents=5)
+
+    assert intents[0].raw_symbol == "00700.HK"

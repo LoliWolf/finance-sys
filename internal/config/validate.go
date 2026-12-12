@@ -130,6 +130,9 @@ func Validate(cfg *Config) error {
 		if cfg.MarketData.SecurityMaster.Enabled {
 			validateSecurityMasterRefresh(cfg.MarketData.SecurityMaster, require)
 		}
+		if cfg.MarketData.HK.Enabled {
+			validateHKMarketData(cfg.MarketData.HK, cfg.Evaluation.RecommendationPerformance.QuoteSource, require)
+		}
 	}
 	if cfg.Evaluation.Enabled {
 		require(cfg.Evaluation.RecommendationPerformance.Enabled, "evaluation.recommendation_performance.enabled must be true when evaluation.enabled is true")
@@ -144,6 +147,10 @@ func Validate(cfg *Config) error {
 			validateDailySchedule("scheduler.stock_daily_previous_day", cfg.Scheduler.StockDailyPreviousDay, require)
 			require(cfg.MarketData.Enabled && cfg.MarketData.StockDaily.Enabled, "market_data.stock_daily must be enabled when scheduler.stock_daily_previous_day is enabled")
 			require(cfg.MarketData.AsyncWorker.Enabled, "market_data.async_worker must be enabled when scheduler.stock_daily_previous_day is enabled")
+		}
+		if cfg.Scheduler.HKDailySync.Enabled {
+			validateDailySchedule("scheduler.hk_daily_sync", cfg.Scheduler.HKDailySync, require)
+			require(cfg.MarketData.Enabled && cfg.MarketData.HK.Enabled, "market_data.hk must be enabled when scheduler.hk_daily_sync is enabled")
 		}
 		if cfg.Scheduler.SecurityMasterRefresh.Enabled {
 			validateDailySchedule("scheduler.security_master_refresh", cfg.Scheduler.SecurityMasterRefresh, require)
@@ -521,6 +528,21 @@ func validateSecurityMasterRefresh(cfg SecurityMasterRefreshConfig, require func
 		_, ok := sectorFields[field]
 		require(ok, fmt.Sprintf("market_data.security_master.sector_fields must contain %q when enabled", field))
 	}
+}
+
+func validateHKMarketData(cfg HKMarketDataConfig, domesticSource string, require func(bool, string)) {
+	source := strings.ToUpper(strings.TrimSpace(cfg.QuoteSource))
+	require(source != "", "market_data.hk.quote_source is required when enabled")
+	// Sharing a source would merge the two markets' sessions into one calendar.
+	require(source != "TUSHARE" && source != strings.ToUpper(strings.TrimSpace(domesticSource)), "market_data.hk.quote_source must differ from the A-share quote source")
+	require(strings.TrimSpace(cfg.BenchmarkTSCode) != "", "market_data.hk.benchmark_ts_code is required when enabled")
+	fields := configuredFields(cfg.BasicFields)
+	for _, field := range []string{"ts_code", "name", "list_status"} {
+		_, ok := fields[field]
+		require(ok, fmt.Sprintf("market_data.hk.basic_fields must contain %q when enabled", field))
+	}
+	require(cfg.TrackDays >= 150, "market_data.hk.track_days must be at least 150 to outlast a 90-session window")
+	require(cfg.BackfillDays >= 0 && cfg.BackfillDays <= 60, "market_data.hk.backfill_days must be between 0 and 60")
 }
 
 func configuredFields(values []string) map[string]struct{} {

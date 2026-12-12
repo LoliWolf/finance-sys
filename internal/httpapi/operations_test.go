@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"finance-sys/internal/dal"
@@ -19,6 +20,8 @@ type fakeOperations struct {
 	days      []int
 	rerunErr  error
 	rerunsFor []int64
+	hkSyncs   []service.HKDailySyncRequest
+	hkErr     error
 }
 
 func (f *fakeOperations) Overview(_ context.Context, days int) (*service.OperationsOverview, error) {
@@ -32,6 +35,29 @@ func (f *fakeOperations) Rerun(_ context.Context, id int64) (*db_model.Scheduled
 		return nil, f.rerunErr
 	}
 	return &db_model.ScheduledTaskRun{ID: 99, TaskType: 12, TaskKey: "manual-x", Status: "QUEUED"}, nil
+}
+
+func (f *fakeOperations) EnqueueHKDailySync(_ context.Context, request service.HKDailySyncRequest) (*db_model.ScheduledTaskRun, error) {
+	f.hkSyncs = append(f.hkSyncs, request)
+	if f.hkErr != nil {
+		return nil, f.hkErr
+	}
+	return &db_model.ScheduledTaskRun{ID: 7, TaskType: 17, TaskKey: "manual-hk", Status: "QUEUED"}, nil
+}
+
+func TestEnqueueHKDailySyncAcceptsEmptyBodyAndMapsConflicts(t *testing.T) {
+	fake := &fakeOperations{}
+	recorder := httptest.NewRecorder()
+	(&Server{operations: fake}).handleEnqueueHKDailySync(recorder, httptest.NewRequest(http.MethodPost, "/admin/market/hk-daily/sync", http.NoBody))
+	require.Equal(t, http.StatusAccepted, recorder.Code, recorder.Body.String())
+	recorder = httptest.NewRecorder()
+	(&Server{operations: fake}).handleEnqueueHKDailySync(recorder, httptest.NewRequest(http.MethodPost, "/admin/market/hk-daily/sync", strings.NewReader(`{"end_date":"2026-12-11"}`)))
+	require.Equal(t, http.StatusAccepted, recorder.Code, recorder.Body.String())
+	require.Equal(t, []service.HKDailySyncRequest{{}, {EndDate: "2026-12-11"}}, fake.hkSyncs)
+
+	recorder = httptest.NewRecorder()
+	(&Server{operations: &fakeOperations{hkErr: fmt.Errorf("%w: HK_DAILY_SYNC", service.ErrTaskAlreadyActive)}}).handleEnqueueHKDailySync(recorder, httptest.NewRequest(http.MethodPost, "/admin/market/hk-daily/sync", http.NoBody))
+	require.Equal(t, http.StatusConflict, recorder.Code)
 }
 
 func rerunRequest(id string) *http.Request {

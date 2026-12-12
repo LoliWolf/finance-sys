@@ -255,10 +255,18 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 	if err != nil {
 		return s.failRun(ctx, runID, "TRADING_DATE_QUERY_FAILED", err)
 	}
-	benchmark, err := s.loadBenchmark(ctx, runID, performanceConfig, minRecommendDate, latestMarketDate)
+	benchmark, err := s.loadBenchmark(ctx, runID, performanceConfig.BenchmarkTSCode, performanceConfig.QuoteSource, minRecommendDate, latestMarketDate)
 	if err != nil {
 		return s.failRun(ctx, runID, "BENCHMARK_QUERY_FAILED", err)
 	}
+	domestic := &evaluationMarket{
+		quoteSource:      performanceConfig.QuoteSource,
+		latestMarketDate: latestMarketDate,
+		tradingDates:     tradingDates,
+		benchmark:        benchmark,
+		benchmarkTSCode:  performanceConfig.BenchmarkTSCode,
+	}
+	var hkMarket *evaluationMarket
 
 	securityCache := make(map[string]*db_model.SecurityMaster)
 	quoteCache := make(map[string][]evaluation.Quote)
@@ -302,9 +310,18 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 
 		existingByWindow := existingByEvent[event.ID]
 
+		market := domestic
+		if security != nil && security.AssetType == securityAssetTypeHKStock {
+			if hkMarket == nil {
+				if hkMarket, err = s.loadHKEvaluationMarket(ctx, runID, minRecommendDate); err != nil {
+					return s.failRun(ctx, runID, "HK_MARKET_QUERY_FAILED", err)
+				}
+			}
+			market = hkMarket
+		}
 		var quotes []evaluation.Quote
-		if security != nil && evaluationSecuritySupported(*security, event.Direction) {
-			quotes, err = s.quotesForSecurity(ctx, security.TSCode, performanceConfig.QuoteSource, minRecommendDate, latestMarketDate, quoteCache)
+		if security != nil && market.unavailable == "" && evaluationSecuritySupported(*security, event.Direction) {
+			quotes, err = s.quotesForSecurity(ctx, security.TSCode, market.quoteSource, minRecommendDate, market.latestMarketDate, quoteCache)
 			if err != nil {
 				return s.failRun(ctx, runID, "QUOTE_QUERY_FAILED", err)
 			}
@@ -315,7 +332,7 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 				progress.windowMetrics++
 				continue
 			}
-			metric := buildEvaluationMetric(event, security, window, runID, performanceConfig, configVersion, quotes, tradingDates, latestMarketDate, benchmark)
+			metric := buildEvaluationMetric(event, security, window, runID, performanceConfig, configVersion, quotes, market)
 			pendingUpserts = append(pendingUpserts, metric)
 			progress.windowMetrics++
 			switch evaluation.Status(metric.Status) {
@@ -424,20 +441,64 @@ func (s *RecommendationEvaluationService) quotesForSecurity(ctx context.Context,
 	return quotes, nil
 }
 
-// loadBenchmark prices the configured benchmark once per run. A configured
-// benchmark without quotes is logged and leaves excess returns unavailable
-// rather than failing the evaluation of the recommendations themselves.
-func (s *RecommendationEvaluationService) loadBenchmark(ctx context.Context, runID int64, cfg config.RecommendationPerformanceConfig, dateFrom time.Time, dateTo time.Time) (*evaluation.Series, error) {
-	if cfg.BenchmarkTSCode == "" {
+// evaluationMarket is what one market's recommendations are priced with: its
+// quote source, its own session calendar and its benchmark. A-shares, ETFs and
+// boards share the configured source; HK stocks have theirs.
+type evaluationMarket struct {
+	quoteSource      string
+	latestMarketDate time.Time
+	tradingDates     []time.Time
+	benchmark        *evaluation.Series
+	benchmarkTSCode  string
+	// unavailable explains why the market is not evaluated at all.
+	unavailable string
+}
+
+// loadHKEvaluationMarket prices HK stocks on HK sessions against the HK
+// benchmark. Before any HK bar is stored every HK window is simply pending.
+func (s *RecommendationEvaluationService) loadHKEvaluationMarket(ctx context.Context, runID int64, dateFrom time.Time) (*evaluationMarket, error) {
+	cfg := s.runtime.Config()
+	if cfg == nil {
+		return nil, fmt.Errorf("config runtime unavailable")
+	}
+	if !cfg.MarketData.Enabled || !cfg.MarketData.HK.Enabled {
+		return &evaluationMarket{unavailable: "market_data.hk is disabled"}, nil
+	}
+	market := &evaluationMarket{
+		quoteSource:     strings.ToUpper(strings.TrimSpace(cfg.MarketData.HK.QuoteSource)),
+		benchmarkTSCode: strings.ToUpper(strings.TrimSpace(cfg.MarketData.HK.BenchmarkTSCode)),
+	}
+	latest, err := dal.StockDailyQuotes.QueryLatestTradeDate(ctx, s.db, market.quoteSource)
+	if errors.Is(err, dal.ErrNotFound) {
+		return market, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	market.latestMarketDate = latest
+	if market.tradingDates, err = dal.StockDailyQuotes.QueryTradingDates(ctx, s.db, market.quoteSource, dateFrom, latest); err != nil {
+		return nil, err
+	}
+	if market.benchmark, err = s.loadBenchmark(ctx, runID, market.benchmarkTSCode, market.quoteSource, dateFrom, latest); err != nil {
+		return nil, err
+	}
+	return market, nil
+}
+
+// loadBenchmark prices a benchmark once per run. A configured benchmark
+// without quotes is logged and leaves excess returns unavailable rather than
+// failing the evaluation of the recommendations themselves.
+func (s *RecommendationEvaluationService) loadBenchmark(ctx context.Context, runID int64, tsCode string, source string, dateFrom time.Time, dateTo time.Time) (*evaluation.Series, error) {
+	if tsCode == "" {
 		return nil, nil
 	}
-	models, err := dal.StockDailyQuotes.QueryPriceBarsByTSCodeRange(ctx, s.db, cfg.BenchmarkTSCode, cfg.QuoteSource, dateFrom, dateTo)
+	models, err := dal.StockDailyQuotes.QueryPriceBarsByTSCodeRange(ctx, s.db, tsCode, source, dateFrom, dateTo)
 	if err != nil {
 		return nil, err
 	}
 	if len(models) == 0 {
 		if s.logger != nil {
-			s.logger.WarnContext(ctx, "benchmark has no quotes; excess returns stay unavailable", "run_id", runID, "benchmark_ts_code", cfg.BenchmarkTSCode)
+			s.logger.WarnContext(ctx, "benchmark has no quotes; excess returns stay unavailable", "run_id", runID, "benchmark_ts_code", tsCode, "quote_source", source)
 		}
 		return nil, nil
 	}
@@ -594,7 +655,10 @@ func evaluationFilterFromParams(params RecommendationEvaluationRunParams, cfg co
 	return filter, nil
 }
 
-func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_model.SecurityMaster, window int, runID int64, cfg config.RecommendationPerformanceConfig, configVersion int64, quotes []evaluation.Quote, tradingDates []time.Time, latestMarketDate time.Time, benchmark *evaluation.Series) db_model.RecommendationEventWindowMetric {
+// buildEvaluationMetric evaluates one window. Every metric carries the
+// configured quote source, which the statistics select by, whichever market's
+// quotes priced it.
+func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_model.SecurityMaster, window int, runID int64, cfg config.RecommendationPerformanceConfig, configVersion int64, quotes []evaluation.Quote, market *evaluationMarket) db_model.RecommendationEventWindowMetric {
 	now := time.Now().UTC()
 	metric := db_model.RecommendationEventWindowMetric{
 		RecommendationEventID: event.ID,
@@ -632,17 +696,23 @@ func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_mode
 		metric.ReasonMessage = fmt.Sprintf("asset_type %q or direction %q is unsupported", security.AssetType, event.Direction)
 		return metric
 	}
+	if market.unavailable != "" {
+		metric.Status = string(evaluation.StatusUnsupported)
+		metric.ReasonCode = "MARKET_UNAVAILABLE"
+		metric.ReasonMessage = market.unavailable
+		return metric
+	}
 
 	result := evaluation.EvaluateWindow(evaluation.Input{
 		RecommendDate:         event.RecommendDate,
 		Direction:             event.Direction,
 		WindowDays:            window,
 		Quotes:                quotes,
-		MarketTradingDates:    tradingDates,
-		LatestMarketDate:      latestMarketDate,
+		MarketTradingDates:    market.tradingDates,
+		LatestMarketDate:      market.latestMarketDate,
 		WinThresholdRatio:     cfg.WinThresholdRatio,
 		MinQuoteCoverageRatio: cfg.MinQuoteCoverageRatio,
-		Benchmark:             benchmark,
+		Benchmark:             market.benchmark,
 	})
 	metric.Status = string(result.Status)
 	metric.ReasonCode = result.ReasonCode
@@ -665,10 +735,10 @@ func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_mode
 	metric.BestTradeDate = result.BestTradeDate
 	metric.WorstTradeDate = result.WorstTradeDate
 	metric.AdjustmentFactor = result.AdjustmentFactor
-	if benchmark != nil && result.Status == evaluation.StatusReady {
+	if market.benchmark != nil && result.Status == evaluation.StatusReady {
 		// Recorded even when the benchmark missed a session, so an empty excess
 		// return reads as "benchmark incomplete" rather than "not configured".
-		metric.BenchmarkTSCode = cfg.BenchmarkTSCode
+		metric.BenchmarkTSCode = market.benchmarkTSCode
 	}
 	metric.BenchmarkReturnRatio = result.BenchmarkReturnRatio
 	metric.ExcessReturnRatio = result.ExcessReturnRatio
@@ -721,6 +791,8 @@ func evaluationTSCodes(symbol string, market string) []string {
 		suffixes = []string{"BJ"}
 	case "DC":
 		suffixes = []string{"DC"}
+	case "HK":
+		suffixes = []string{"HK"}
 	default:
 		suffixes = []string{"SH", "SZ", "BJ"}
 	}
@@ -752,7 +824,7 @@ func evaluationSecuritySupported(security db_model.SecurityMaster, direction str
 
 func evaluationAssetTypeSupported(value string) bool {
 	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "STOCK", "A_SHARE", "ASHARE", "ETF", "SECTOR":
+	case "STOCK", "A_SHARE", "ASHARE", "ETF", "SECTOR", "HK_STOCK":
 		return true
 	default:
 		return false
@@ -778,9 +850,12 @@ func normalizeEvaluationSymbols(values []string) []string {
 		}
 		candidates := []string{value}
 		if !strings.Contains(value, ".") {
-			if strings.HasPrefix(value, "BK") {
+			switch {
+			case strings.HasPrefix(value, "BK"):
 				candidates = append(candidates, value+".DC")
-			} else {
+			case securitySymbolRe.MatchString(value) && len(value) == 5:
+				candidates = append(candidates, value+".HK")
+			default:
 				candidates = append(candidates, value+".SH", value+".SZ", value+".BJ")
 			}
 		}

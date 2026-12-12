@@ -50,6 +50,23 @@ def test_candidate_input_accepts_eastmoney_sector():
     assert item.security.asset_type == "SECTOR"
 
 
+def test_candidate_input_accepts_hong_kong_stock():
+    item = AgentCandidatePlanInput(
+        **_raw_intent(raw_symbol="腾讯控股").model_dump(),
+        security=AgentSecurity(
+            ts_code="00700.HK",
+            symbol="00700",
+            name="腾讯控股",
+            asset_type="HK_STOCK",
+            market="HK",
+        ),
+    )
+
+    assert item.security.market == "HK"
+    with pytest.raises(ValidationError):
+        AgentSecurity(ts_code="0700.HK", symbol="0700", name="腾讯控股", asset_type="HK_STOCK", market="HK")
+
+
 def test_successful_response_requires_output():
     with pytest.raises(ValidationError):
         AgentResolveDocumentResponse(agent_version="test", status=AgentStatus.resolved)

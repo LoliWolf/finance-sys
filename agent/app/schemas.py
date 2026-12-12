@@ -90,11 +90,11 @@ class AgentRawIntent(StrictBaseModel):
 
 
 class AgentSecurity(StrictBaseModel):
-    ts_code: str = Field(pattern=r"^(?:\d{6}\.(?:SH|SZ|BJ)|BK\d{4}\.DC)$")
+    ts_code: str = Field(pattern=r"^(?:\d{6}\.(?:SH|SZ|BJ)|BK\d{4}\.DC|\d{5}\.HK)$")
     symbol: str = Field(min_length=1)
     name: str = Field(min_length=1)
-    asset_type: Literal["STOCK", "ETF", "SECTOR"]
-    market: Literal["SH", "SZ", "BJ", "DC"]
+    asset_type: Literal["STOCK", "ETF", "SECTOR", "HK_STOCK"]
+    market: Literal["SH", "SZ", "BJ", "DC", "HK"]
 
 
 class AgentCandidatePlanInput(AgentRawIntent):

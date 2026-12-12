@@ -68,6 +68,8 @@ const (
 	AssetTypeETF AssetType = "ETF"
 	// AssetTypeSector 表示东方财富 BK 编码板块指数，仅用于持续跟踪，不进入交易规则层。
 	AssetTypeSector AssetType = "SECTOR"
+	// AssetTypeHKStock 表示港股股票，与板块一样只形成推荐事实并做行情评估，不进入交易规则层。
+	AssetTypeHKStock AssetType = "HK_STOCK"
 )
 
 // Market 表示标的所在的交易市场。
@@ -82,6 +84,8 @@ const (
 	MarketBJ Market = "BJ"
 	// MarketDC 表示东方财富板块指数市场。
 	MarketDC Market = "DC"
+	// MarketHK 表示香港联合交易所市场。
+	MarketHK Market = "HK"
 )
 
 // CandidatePlanStatus 表示规则引擎生成的候选计划状态。

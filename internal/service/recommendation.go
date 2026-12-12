@@ -15,7 +15,10 @@ import (
 
 const unknownBloggerName = "UNKNOWN"
 
-const sectorRecommendationRuleVersion = "sector-index-v1"
+const (
+	sectorRecommendationRuleVersion  = "sector-index-v1"
+	hkStockRecommendationRuleVersion = "hk-stock-v1"
+)
 
 func normalizeBloggerName(name string) string {
 	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(name)), " "))
@@ -84,24 +87,41 @@ func (s *DocumentService) upsertRecommendationEventForPlan(ctx context.Context, 
 	return s.upsertRecommendationEvent(ctx, db, document, blogger, eventModel, &planID, recommendationEvidenceModels(document.ID, &planID, plan.Evidence, 0))
 }
 
-func (s *DocumentService) upsertRecommendationEventForSector(ctx context.Context, db *gorm.DB, document domain.Document, parseRunID int64, intent domain.TrackablePlanIntent, recommendDate time.Time) (*domain.RecommendationEvent, error) {
+// upsertRecommendationEventForTrackedIntent records a board or HK stock, which
+// form recommendation events without a trading plan.
+func (s *DocumentService) upsertRecommendationEventForTrackedIntent(ctx context.Context, db *gorm.DB, document domain.Document, parseRunID int64, intent domain.TrackablePlanIntent, recommendDate time.Time) (*domain.RecommendationEvent, error) {
 	blogger, err := s.resolveBlogger(ctx, db, document, intent.Analyst, intent.Institution)
 	if err != nil {
 		return nil, err
 	}
-	eventModel := recommendationEventFromSectorIntent(document, *blogger, parseRunID, intent, recommendDate, s.currentConfig().Meta.ConfigVersion)
+	eventModel := recommendationEventFromTrackedIntent(document, *blogger, parseRunID, intent, recommendDate, s.currentConfig().Meta.ConfigVersion)
 	return s.upsertRecommendationEvent(ctx, db, document, blogger, eventModel, nil, recommendationEvidenceModels(document.ID, nil, intent.Evidence, 0))
 }
 
-func recommendationEventFromSectorIntent(document domain.Document, blogger db_model.Blogger, parseRunID int64, intent domain.TrackablePlanIntent, recommendDate time.Time, configVersion int64) *db_model.RecommendationEvent {
+// eventOnlyIntent reports targets the trading rules do not cover: boards,
+// and HK stocks, whose rules would need HK lot sizes, tick sizes and
+// sessions. They are recorded and evaluated, never planned.
+func eventOnlyIntent(intent domain.TrackablePlanIntent) bool {
+	return intent.AssetType == domain.AssetTypeSector || intent.AssetType == domain.AssetTypeHKStock
+}
+
+// eventOnlyAssetTypes lists the asset types of plan-less events a reanalysis
+// rewrites.
+var eventOnlyAssetTypes = []string{string(domain.AssetTypeSector), string(domain.AssetTypeHKStock)}
+
+func recommendationEventFromTrackedIntent(document domain.Document, blogger db_model.Blogger, parseRunID int64, intent domain.TrackablePlanIntent, recommendDate time.Time, configVersion int64) *db_model.RecommendationEvent {
+	ruleVersion := sectorRecommendationRuleVersion
+	if intent.AssetType == domain.AssetTypeHKStock {
+		ruleVersion = hkStockRecommendationRuleVersion
+	}
 	return &db_model.RecommendationEvent{
 		BloggerID:        blogger.ID,
 		SourceDocumentID: document.ID,
 		PlanID:           nil,
 		ParseRunID:       parseRunID,
 		Symbol:           intent.TSCode,
-		AssetType:        string(domain.AssetTypeSector),
-		Market:           string(domain.MarketDC),
+		AssetType:        string(intent.AssetType),
+		Market:           string(intent.Market),
 		Direction:        string(intent.Direction),
 		RecommendDate:    dbDateOnly(recommendDate),
 		ReferencePrice:   intent.ReferencePrice,
@@ -116,7 +136,7 @@ func recommendationEventFromSectorIntent(document domain.Document, blogger db_mo
 			recommendDate,
 		),
 		ConfigVersion: configVersion,
-		RuleVersion:   sectorRecommendationRuleVersion,
+		RuleVersion:   ruleVersion,
 	}
 }
 

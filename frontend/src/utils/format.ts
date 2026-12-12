@@ -59,12 +59,12 @@ export function truncate(value: string, length = 48) {
 }
 
 export function assetTypeLabel(value: string | null | undefined) {
-  const labels: Record<string, string> = { STOCK: 'A 股', A_SHARE: 'A 股', ETF: 'ETF', SECTOR: '板块指数' }
+  const labels: Record<string, string> = { STOCK: 'A 股', A_SHARE: 'A 股', ETF: 'ETF', SECTOR: '板块指数', HK_STOCK: '港股' }
   return labels[(value || '').toUpperCase()] || value || '未分类'
 }
 
 export function marketLabel(value: string | null | undefined) {
-  const labels: Record<string, string> = { SH: '沪市', SZ: '深市', BJ: '北交所', DC: '东方财富板块' }
+  const labels: Record<string, string> = { SH: '沪市', SZ: '深市', BJ: '北交所', DC: '东方财富板块', HK: '港股' }
   return labels[(value || '').toUpperCase()] || value || '未知市场'
 }
 

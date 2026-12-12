@@ -211,6 +211,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/admin/security/lookup", s.handleLookupSecurity)
 		r.Post("/admin/market/stock-daily/sync", s.handleCreateStockDailySyncRun)
 		r.Post("/admin/market/security-master/refresh", s.handleRefreshSecurityMaster)
+		r.Post("/admin/market/hk-daily/sync", s.handleEnqueueHKDailySync)
 		r.Get("/admin/market/sync-runs", s.handleListMarketDataSyncRuns)
 		r.Post("/admin/evaluations/recommendations/runs", s.handleCreateRecommendationEvaluationRun)
 		r.Get("/admin/evaluations/recommendations/runs", s.handleListRecommendationEvaluationRuns)

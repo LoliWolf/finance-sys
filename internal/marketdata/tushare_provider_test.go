@@ -57,6 +57,34 @@ func TestTushareProviderFetchETFDailyUsesFundDailyFallback(t *testing.T) {
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+func TestTushareProviderHKRequests(t *testing.T) {
+	var bodies []string
+	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(req.Body)
+		require.NoError(t, err)
+		bodies = append(bodies, string(body))
+		return jsonResponse(`{"request_id":"1","code":0,"msg":"","data":{"fields":["ts_code","trade_date","close"],"items":[["00700.HK","20261211",600.5]]}}`), nil
+	})
+	provider := NewTushareProvider(&http.Client{Transport: transport})
+	start, end := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	fields := []string{"ts_code", "trade_date", "close"}
+
+	rows, err := provider.FetchHKDailyRange(context.Background(), "token-a", "00700.hk", start, end, fields)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	_, err = provider.FetchHKDailyByDate(context.Background(), "token-a", end, fields)
+	require.NoError(t, err)
+	_, err = provider.FetchIndexGlobal(context.Background(), "token-a", "HSI", start, end, fields)
+	require.NoError(t, err)
+	_, err = provider.FetchHKBasic(context.Background(), "token-a", "l", fields)
+	require.NoError(t, err)
+
+	require.JSONEq(t, `{"api_name":"hk_daily","token":"token-a","params":{"ts_code":"00700.HK","start_date":"20261201","end_date":"20261212"},"fields":["ts_code","trade_date","close"]}`, bodies[0])
+	require.JSONEq(t, `{"api_name":"hk_daily","token":"token-a","params":{"trade_date":"20261212"},"fields":["ts_code","trade_date","close"]}`, bodies[1])
+	require.JSONEq(t, `{"api_name":"index_global","token":"token-a","params":{"ts_code":"HSI","start_date":"20261201","end_date":"20261212"},"fields":["ts_code","trade_date","close"]}`, bodies[2])
+	require.JSONEq(t, `{"api_name":"hk_basic","token":"token-a","params":{"list_status":"L"},"fields":["ts_code","trade_date","close"]}`, bodies[3])
+}
+
 func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
 }

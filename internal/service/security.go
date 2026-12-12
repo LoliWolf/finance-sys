@@ -17,8 +17,8 @@ import (
 )
 
 var (
-	securityTSCodeRe = regexp.MustCompile(`^(?:\d{6}\.(?:SH|SZ|BJ)|BK\d{4}\.DC)$`)
-	securitySymbolRe = regexp.MustCompile(`^(?:\d{6}|BK\d{4})$`)
+	securityTSCodeRe = regexp.MustCompile(`^(?:\d{6}\.(?:SH|SZ|BJ)|BK\d{4}\.DC|\d{5}\.HK)$`)
+	securitySymbolRe = regexp.MustCompile(`^(?:\d{6}|BK\d{4}|\d{5})$`)
 )
 
 type SecurityService struct {
@@ -178,18 +178,21 @@ func (s *SecurityService) ResolveTrackableCandidates(ctx context.Context, query 
 	return s.resolveCandidates(ctx, query, maxCandidates, true)
 }
 
-func (s *SecurityService) resolveCandidates(ctx context.Context, query string, maxCandidates int, includeSectors bool) ([]domain.InstrumentResolutionCandidate, error) {
+// resolveCandidates resolves a name the way CandidateAssembler does. Trackable
+// candidates add boards and HK stocks, which only form recommendation events;
+// tradable ones are A-shares and ETFs.
+func (s *SecurityService) resolveCandidates(ctx context.Context, query string, maxCandidates int, trackable bool) ([]domain.InstrumentResolutionCandidate, error) {
 	lookup, err := s.Lookup(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	candidates := uniqueResolutionCandidates(lookup)
+	candidates := preferDomesticOverHK(uniqueResolutionCandidates(lookup))
 	// Same rule as CandidateAssembler, so the Agent resolves the name itself
 	// instead of reporting a same-name sector pair as untrackable.
 	if industry, ok := preferIndustrySector(candidates); ok {
 		candidates = []domain.InstrumentResolutionCandidate{industry}
 	}
-	candidates = filterTrackableResolutionCandidates(candidates, includeSectors)
+	candidates = filterTrackableResolutionCandidates(candidates, trackable)
 	if maxCandidates > 0 && len(candidates) > maxCandidates {
 		candidates = candidates[:maxCandidates]
 	}
@@ -204,12 +207,12 @@ func (s *SecurityService) VerifyTrackableCandidate(ctx context.Context, tsCode s
 	return s.verifyCandidate(ctx, tsCode, true)
 }
 
-func (s *SecurityService) verifyCandidate(ctx context.Context, tsCode string, includeSectors bool) (*domain.InstrumentResolutionCandidate, error) {
+func (s *SecurityService) verifyCandidate(ctx context.Context, tsCode string, trackable bool) (*domain.InstrumentResolutionCandidate, error) {
 	tsCode = strings.ToUpper(strings.TrimSpace(tsCode))
 	if !securityTSCodeRe.MatchString(tsCode) {
 		return nil, fmt.Errorf("invalid ts_code %q", tsCode)
 	}
-	candidates, err := s.resolveCandidates(ctx, tsCode, 2, includeSectors)
+	candidates, err := s.resolveCandidates(ctx, tsCode, 2, trackable)
 	if err != nil {
 		return nil, err
 	}
@@ -225,10 +228,11 @@ func isActiveSecurity(row db_model.SecurityMaster) bool {
 	return row.IsActive && row.ListStatus == "L"
 }
 
-func filterTrackableResolutionCandidates(candidates []domain.InstrumentResolutionCandidate, includeSectors bool) []domain.InstrumentResolutionCandidate {
+func filterTrackableResolutionCandidates(candidates []domain.InstrumentResolutionCandidate, trackable bool) []domain.InstrumentResolutionCandidate {
 	tradable := candidates[:0]
 	for _, candidate := range candidates {
-		if candidate.AssetType == domain.AssetTypeAShare || candidate.AssetType == domain.AssetTypeETF || (includeSectors && candidate.AssetType == domain.AssetTypeSector) {
+		if candidate.AssetType == domain.AssetTypeAShare || candidate.AssetType == domain.AssetTypeETF ||
+			(trackable && (candidate.AssetType == domain.AssetTypeSector || candidate.AssetType == domain.AssetTypeHKStock)) {
 			tradable = append(tradable, candidate)
 		}
 	}

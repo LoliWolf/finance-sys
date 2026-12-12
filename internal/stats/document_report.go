@@ -275,13 +275,34 @@ func (s *Service) DocumentReport(ctx context.Context, documentID int64) (*Docume
 
 	latestQuotes := make(map[string]db_model.StockDailyQuote, len(tsCodeSet))
 	adjustments := make(map[string]map[string]float64, len(tsCodeSet))
-	if dataAsOf != nil && len(tsCodeSet) > 0 {
+	// HK stocks are priced from their own quotes up to their own latest
+	// session; the HK calendar differs from the A-share one.
+	hkSource, hkEnabled := configuredHKQuoteSource(s.runtime)
+	var hkDataAsOf *time.Time
+	if hkEnabled {
+		if hkDataAsOf, err = s.documentReportDataAsOf(ctx, hkSource); err != nil {
+			return nil, err
+		}
+	}
+	for _, market := range []struct {
+		hk     bool
+		source string
+		asOf   *time.Time
+	}{{false, quoteSource, dataAsOf}, {true, hkSource, hkDataAsOf}} {
+		if market.asOf == nil {
+			continue
+		}
 		tsCodes := make([]string, 0, len(tsCodeSet))
 		for tsCode := range tsCodeSet {
-			tsCodes = append(tsCodes, tsCode)
+			if isHKTSCode(tsCode) == market.hk {
+				tsCodes = append(tsCodes, tsCode)
+			}
+		}
+		if len(tsCodes) == 0 {
+			continue
 		}
 		sort.Strings(tsCodes)
-		quotes, queryErr := dal.StockDailyQuotes.QueryLatestByTSCodesAt(ctx, s.db, tsCodes, quoteSource, *dataAsOf)
+		quotes, queryErr := dal.StockDailyQuotes.QueryLatestByTSCodesAt(ctx, s.db, tsCodes, market.source, *market.asOf)
 		if queryErr != nil {
 			return nil, queryErr
 		}
@@ -291,22 +312,29 @@ func (s *Service) DocumentReport(ctx context.Context, documentID int64) (*Docume
 		firstEntry := make(map[string]time.Time, len(tsCodes))
 		for _, item := range recommendations {
 			source := currentSourceMetric(metricsByEvent[item.RecommendationEventID], windows, calcVersion)
-			if item.TSCode == "" || source == nil {
+			if item.TSCode == "" || source == nil || isHKTSCode(item.TSCode) != market.hk {
 				continue
 			}
 			if first, ok := firstEntry[item.TSCode]; !ok || source.EntryDate.Before(first) {
 				firstEntry[item.TSCode] = *source.EntryDate
 			}
 		}
-		adjustments, queryErr = s.adjustmentIndexes(ctx, quoteSource, firstEntry, *dataAsOf)
+		marketAdjustments, queryErr := s.adjustmentIndexes(ctx, market.source, firstEntry, *market.asOf)
 		if queryErr != nil {
 			return nil, queryErr
+		}
+		for tsCode, byDate := range marketAdjustments {
+			adjustments[tsCode] = byDate
 		}
 	}
 	winThreshold := configuredWinThreshold(s.runtime)
 	for index := range recommendations {
 		item := &recommendations[index]
-		item.Current = reportCurrentMetric(*item, dataAsOf, latestQuotes[item.TSCode], metricsByEvent[item.RecommendationEventID], windows, calcVersion, winThreshold, adjustments[item.TSCode])
+		asOf := dataAsOf
+		if isHKTSCode(item.TSCode) {
+			asOf = hkDataAsOf
+		}
+		item.Current = reportCurrentMetric(*item, asOf, latestQuotes[item.TSCode], metricsByEvent[item.RecommendationEventID], windows, calcVersion, winThreshold, adjustments[item.TSCode])
 	}
 
 	summary, bloggers := aggregateDocumentReport(recommendations, windows)

@@ -101,7 +101,7 @@ func (a *CandidateAssembler) assembleOne(ctx context.Context, intent domain.Plan
 		return domain.TrackablePlanIntent{}, resolution, err
 	}
 
-	candidates := uniqueResolutionCandidates(lookup)
+	candidates := preferDomesticOverHK(uniqueResolutionCandidates(lookup))
 	resolution.Candidates = candidates
 	if industry, ok := preferIndustrySector(candidates); ok {
 		others := make([]string, 0, len(candidates)-1)
@@ -119,7 +119,7 @@ func (a *CandidateAssembler) assembleOne(ctx context.Context, intent domain.Plan
 	switch len(candidates) {
 	case 1:
 		candidate := candidates[0]
-		if candidate.AssetType != domain.AssetTypeAShare && candidate.AssetType != domain.AssetTypeETF && candidate.AssetType != domain.AssetTypeSector {
+		if candidate.AssetType != domain.AssetTypeAShare && candidate.AssetType != domain.AssetTypeETF && candidate.AssetType != domain.AssetTypeSector && candidate.AssetType != domain.AssetTypeHKStock {
 			resolution.Status = domain.InstrumentResolutionStatusUntrackable
 			resolution.TargetKind = domain.InstrumentTargetKindUnknown
 			resolution.Reason = fmt.Sprintf("unsupported asset type %q", candidate.AssetType)
@@ -176,6 +176,23 @@ func preferIndustrySector(candidates []domain.InstrumentResolutionCandidate) (do
 		return domain.InstrumentResolutionCandidate{}, false
 	}
 	return candidates[industry], true
+}
+
+// preferDomesticOverHK drops HK candidates when the name also matches an
+// A-share, ETF or board. A/H pairs share a listed name (中国平安), and on
+// A-share platforms the plain name means the A-share; writers name the H
+// share explicitly (中国平安H股).
+func preferDomesticOverHK(candidates []domain.InstrumentResolutionCandidate) []domain.InstrumentResolutionCandidate {
+	domestic := make([]domain.InstrumentResolutionCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.AssetType != domain.AssetTypeHKStock {
+			domestic = append(domestic, candidate)
+		}
+	}
+	if len(domestic) == 0 || len(domestic) == len(candidates) {
+		return candidates
+	}
+	return domestic
 }
 
 func uniqueResolutionCandidates(lookup domain.SecurityLookupResult) []domain.InstrumentResolutionCandidate {
@@ -253,6 +270,8 @@ func mapSecurityAssetType(value string) (domain.AssetType, bool) {
 		return domain.AssetTypeETF, true
 	case "SECTOR":
 		return domain.AssetTypeSector, true
+	case "HK_STOCK":
+		return domain.AssetTypeHKStock, true
 	default:
 		return "", false
 	}
@@ -268,6 +287,8 @@ func mapSecurityMarket(security domain.SecurityMaster) (domain.Market, bool) {
 		return domain.MarketBJ, true
 	case "DC":
 		return domain.MarketDC, true
+	case "HK":
+		return domain.MarketHK, true
 	}
 	switch {
 	case strings.HasSuffix(strings.ToUpper(security.TSCode), ".SH"):
@@ -278,6 +299,8 @@ func mapSecurityMarket(security domain.SecurityMaster) (domain.Market, bool) {
 		return domain.MarketBJ, true
 	case strings.HasSuffix(strings.ToUpper(security.TSCode), ".DC"):
 		return domain.MarketDC, true
+	case strings.HasSuffix(strings.ToUpper(security.TSCode), ".HK"):
+		return domain.MarketHK, true
 	}
 	switch strings.ToUpper(strings.TrimSpace(security.Exchange)) {
 	case "SSE", "SHSE":
@@ -288,6 +311,8 @@ func mapSecurityMarket(security domain.SecurityMaster) (domain.Market, bool) {
 		return domain.MarketBJ, true
 	case "DC":
 		return domain.MarketDC, true
+	case "HKEX":
+		return domain.MarketHK, true
 	default:
 		return "", false
 	}

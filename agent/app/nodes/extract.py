@@ -12,7 +12,7 @@ KNOWN_TARGETS = (
     "A股贵金属个股",
 )
 
-TS_CODE_RE = re.compile(r"(?:\b\d{6}\.(?:SH|SZ|BJ)\b|\bBK\d{4}\.DC\b)")
+TS_CODE_RE = re.compile(r"(?:\b\d{6}\.(?:SH|SZ|BJ)\b|\bBK\d{4}\.DC\b|\b\d{5}\.HK\b)")
 PRICE_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*元")
 AUTHOR_RE = re.compile(
     r"([\u4e00-\u9fff·]{2,12})\s*[（(]\s*(?:首席分析师|分析师|研究员|作者)\s*[）)]"

@@ -142,7 +142,16 @@ function chips(run: OperationRun): { text: string; bad?: boolean }[] {
     case 2:
       return summary.evaluation_status ? [{ text: `${formatNumber(count('evaluated'), 0)} / ${formatNumber(count('target'), 0)} 条推荐` }] : []
     case 4:
-      return [{ text: `更新 ${formatNumber(count('upserted'), 0)} 条` }]
+      return [
+        { text: `更新 ${formatNumber(count('upserted'), 0)} 条` },
+        ...(count('hk_upserted') ? [{ text: `港股 ${formatNumber(count('hk_upserted'), 0)} 只` }] : []),
+      ]
+    case 17:
+      return [
+        { text: `跟踪 ${formatNumber(count('tracked'), 0)} 只` },
+        ...(summary.latest_session ? [{ text: `行情至 ${summary.latest_session}` }] : []),
+        ...(count('failed') ? [{ text: `失败 ${count('failed')}`, bad: true }] : []),
+      ]
     case 14:
     case 15:
       return [{ text: summary.sent ? `已推送 ${count('items')} 条` : '没有新内容' }]

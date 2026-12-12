@@ -25,6 +25,9 @@ const (
 	// ScheduledTaskTypeTargetSupplement supplements the documents of target
 	// names the operator mapped on the target governance page (manual only).
 	ScheduledTaskTypeTargetSupplement ScheduledTaskType = 16
+	// ScheduledTaskTypeHKDailySync stores the HK sessions since the last sync
+	// for every recommended HK stock, plus the HK benchmark.
+	ScheduledTaskTypeHKDailySync ScheduledTaskType = 17
 )
 
 func (t ScheduledTaskType) Valid() bool {
@@ -34,7 +37,7 @@ func (t ScheduledTaskType) Valid() bool {
 		return true
 	case ScheduledTaskTypeTradingPreflight, ScheduledTaskTypeTradingCancelOpen, ScheduledTaskTypeXueqiuDocuments, ScheduledTaskTypeTHSDocuments, ScheduledTaskTypeEastmoneyDocuments:
 		return true
-	case ScheduledTaskTypeConsensusNotification, ScheduledTaskTypeTopBloggerNotification, ScheduledTaskTypeTargetSupplement:
+	case ScheduledTaskTypeConsensusNotification, ScheduledTaskTypeTopBloggerNotification, ScheduledTaskTypeTargetSupplement, ScheduledTaskTypeHKDailySync:
 		return true
 	default:
 		return false
@@ -75,6 +78,8 @@ func (t ScheduledTaskType) String() string {
 		return "TOP_BLOGGER_NOTIFICATION"
 	case ScheduledTaskTypeTargetSupplement:
 		return "TARGET_SUPPLEMENT"
+	case ScheduledTaskTypeHKDailySync:
+		return "HK_DAILY_SYNC"
 	default:
 		return "UNKNOWN_" + strconv.FormatUint(uint64(t), 10)
 	}

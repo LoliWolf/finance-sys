@@ -336,8 +336,8 @@ func (s *DocumentService) runDocumentSupplement(ctx context.Context, job *docume
 		plans := make([]domain.CandidatePlan, 0, len(added))
 		closed := append([]int64(nil), job.settled...)
 		for _, intent := range added {
-			if intent.AssetType == domain.AssetTypeSector {
-				if _, err := s.upsertRecommendationEventForSector(ctx, tx, *job.document, job.parseRun.ID, intent, job.date); err != nil {
+			if eventOnlyIntent(intent) {
+				if _, err := s.upsertRecommendationEventForTrackedIntent(ctx, tx, *job.document, job.parseRun.ID, intent, job.date); err != nil {
 					return err
 				}
 			} else {

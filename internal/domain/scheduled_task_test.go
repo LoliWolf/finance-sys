@@ -34,3 +34,9 @@ func TestEastmoneyTaskTypeIsStable(t *testing.T) {
 		t.Fatal("East Money task type must be 13 / EASTMONEY_DOCUMENTS")
 	}
 }
+
+func TestHKDailySyncTaskTypeIsStable(t *testing.T) {
+	if ScheduledTaskTypeHKDailySync != 17 || !ScheduledTaskTypeHKDailySync.Valid() || ScheduledTaskTypeHKDailySync.String() != "HK_DAILY_SYNC" {
+		t.Fatal("HK daily sync task type must be 17 / HK_DAILY_SYNC")
+	}
+}

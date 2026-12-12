@@ -67,7 +67,7 @@ func (s *DocumentService) BackfillSectorRecommendationsFromLatestParseRun(ctx co
 			return err
 		}
 		for _, intent := range sectorIntents {
-			if _, err := s.upsertRecommendationEventForSector(ctx, tx, *document, parseRun.ID, intent, recommendDate); err != nil {
+			if _, err := s.upsertRecommendationEventForTrackedIntent(ctx, tx, *document, parseRun.ID, intent, recommendDate); err != nil {
 				return err
 			}
 		}

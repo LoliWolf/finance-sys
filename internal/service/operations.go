@@ -46,6 +46,9 @@ var operationTasks = []operationTask{
 		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.SecurityMasterRefresh }, alwaysActive},
 	{domain.ScheduledTaskTypeStockDailyPreviousDay, "stock_daily_previous_day", "行情同步", "market",
 		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.StockDailyPreviousDay }, alwaysActive},
+	{domain.ScheduledTaskTypeHKDailySync, "hk_daily_sync", "港股行情同步", "market",
+		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.HKDailySync },
+		func(c *config.Config) bool { return c.MarketData.Enabled && c.MarketData.HK.Enabled }},
 	{domain.ScheduledTaskTypeEvaluationRecent, "recommendation_evaluation_recent", "推荐表现评估", "market",
 		func(c *config.Config) config.DailyTaskScheduleConfig {
 			return c.Scheduler.RecommendationEvaluationRecent
@@ -454,6 +457,14 @@ func (s *OperationsService) Rerun(ctx context.Context, runID int64) (*db_model.S
 	return s.scheduler.RerunTask(ctx, runID)
 }
 
+// EnqueueHKDailySync queues a manual HK quote sync.
+func (s *OperationsService) EnqueueHKDailySync(ctx context.Context, request HKDailySyncRequest) (*db_model.ScheduledTaskRun, error) {
+	if s.scheduler == nil {
+		return nil, fmt.Errorf("automatic scheduler is unavailable")
+	}
+	return s.scheduler.EnqueueManualHKDailySync(ctx, request)
+}
+
 func operationSchedule(cfg *config.Config) []OperationScheduleEntry {
 	entries := make([]OperationScheduleEntry, 0, len(operationTasks))
 	for _, task := range operationTasks {
@@ -546,6 +557,20 @@ func runSummary(taskType domain.ScheduledTaskType, raw []byte, syncs map[int64]d
 		var output SecurityMasterRefreshResponse
 		if json.Unmarshal(raw, &output) == nil {
 			summary["upserted"] = output.UpsertedCount
+			if output.HKUpsertedCount > 0 {
+				summary["hk_upserted"] = output.HKUpsertedCount
+			}
+		}
+	case domain.ScheduledTaskTypeHKDailySync:
+		var output HKDailySyncResponse
+		if json.Unmarshal(raw, &output) == nil {
+			summary["tracked"] = output.TrackedCount
+			summary["latest_session"] = output.LatestSession
+			summary["upserted"] = output.UpsertedCount
+			summary["failed"] = output.FailedCount
+			if len(output.Errors) > 0 {
+				summary["first_error"] = output.Errors[0]
+			}
 		}
 	case domain.ScheduledTaskTypeOpenListDocuments:
 		var output OpenListDocumentIngestionResponse

@@ -14,7 +14,7 @@ from app.skills import SkillSpec, load_instrument_resolution_skill, render_skill
 
 
 JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
-TS_CODE_RE = re.compile(r"(?:\b\d{6}\.(?:SH|SZ|BJ)\b|\bBK\d{4}\.DC\b)")
+TS_CODE_RE = re.compile(r"(?:\b\d{6}\.(?:SH|SZ|BJ)\b|\bBK\d{4}\.DC\b|\b\d{5}\.HK\b)")
 PROTECTED_EXTRA_HEADER_NAMES = {"authorization", "content-type"}
 
 

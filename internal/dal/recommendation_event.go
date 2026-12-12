@@ -98,8 +98,38 @@ func (*RecommendationEventDML) QueryByDocumentID(ctx context.Context, db *gorm.D
 }
 
 func (*RecommendationEventDML) DeleteDirectSectorEventsByDocumentID(ctx context.Context, db *gorm.DB, documentID int64) error {
+	return RecommendationEvents.DeleteDirectEventsByDocumentID(ctx, db, documentID, []string{"SECTOR"})
+}
+
+// TrackedSymbol is a recommended symbol with its earliest recommendation date
+// in the queried range.
+type TrackedSymbol struct {
+	Symbol             string    `gorm:"column:symbol"`
+	FirstRecommendDate time.Time `gorm:"column:first_recommend_date"`
+}
+
+// QueryTrackedSymbols lists the symbols of one asset type with a
+// non-superseded recommendation dated on or after since.
+func (*RecommendationEventDML) QueryTrackedSymbols(ctx context.Context, db *gorm.DB, assetType string, since time.Time) ([]TrackedSymbol, error) {
+	var rows []TrackedSymbol
+	err := db.WithContext(ctx).
+		Model(&db_model.RecommendationEvent{}).
+		Select("symbol, MIN(recommend_date) AS first_recommend_date").
+		Where("asset_type = ? AND status <> ? AND recommend_date >= ?", assetType, "SUPERSEDED", since).
+		Group("symbol").
+		Order("symbol ASC").
+		Scan(&rows).Error
+	return rows, err
+}
+
+// DeleteDirectEventsByDocumentID removes the document's plan-less events of
+// the given asset types, which a reanalysis writes again.
+func (*RecommendationEventDML) DeleteDirectEventsByDocumentID(ctx context.Context, db *gorm.DB, documentID int64, assetTypes []string) error {
+	if len(assetTypes) == 0 {
+		return nil
+	}
 	return db.WithContext(ctx).
-		Where("source_document_id = ? AND asset_type = ? AND plan_id IS NULL", documentID, "SECTOR").
+		Where("source_document_id = ? AND asset_type IN ? AND plan_id IS NULL", documentID, assetTypes).
 		Delete(&db_model.RecommendationEvent{}).Error
 }
 
