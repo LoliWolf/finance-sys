@@ -91,6 +91,8 @@ func main() {
 			return "scheduled_task_run"
 		case "notification_deliveries":
 			return "notification_delivery"
+		case "operation_alerts":
+			return "operation_alert"
 		case "external_document_ingestions":
 			return "external_document_ingestion"
 		case "trading_agent_runs":
@@ -240,6 +242,9 @@ func main() {
 			gen.FieldType("finished_at", "*time.Time"),
 		),
 		g.GenerateModelAs("notification_deliveries", "NotificationDelivery"),
+		g.GenerateModelAs("operation_alerts", "OperationAlert",
+			gen.FieldType("sent_at", "*time.Time"),
+		),
 		g.GenerateModelAs("external_document_ingestions", "ExternalDocumentIngestion",
 			gen.FieldRename("source_path_hash", "SourcePathHash"),
 			gen.FieldRename("content_sha256", "ContentSHA256"),

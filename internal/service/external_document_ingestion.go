@@ -24,6 +24,8 @@ import (
 
 type OpenListDocumentIngestionRequest struct {
 	FullScan bool `json:"full_scan"`
+	// Manual runs (operations page) skip the daily start-window checks.
+	Manual bool `json:"manual,omitempty"`
 }
 
 type OpenListDocumentIngestionResponse struct {

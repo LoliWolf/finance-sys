@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import {
+  Activity,
   BarChart3,
   BookOpenCheck,
   BriefcaseBusiness,
@@ -37,6 +38,7 @@ const navigation = [
   { to: '/securities', label: '标的视角', caption: '热度与收益分布', icon: Orbit },
   { to: '/simulation-trading', label: '模拟交易', caption: '账户、持仓与成交', icon: WalletCards },
   { to: '/workbench', label: '分析工作台', caption: '文档与评价任务', icon: BriefcaseBusiness },
+  { to: '/operations', label: '运行监控', caption: '任务、入库与告警', icon: Activity },
 ]
 
 onMounted(async () => {

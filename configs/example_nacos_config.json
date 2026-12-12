@@ -305,37 +305,37 @@
     "claim_timeout_ms": 28800000,
     "security_master_refresh": {
       "enabled": false,
-      "hour": 1,
-      "minute": 0
+      "hour": 0,
+      "minute": 20
     },
     "stock_daily_previous_day": {
       "enabled": false,
-      "hour": 2,
-      "minute": 0
+      "hour": 0,
+      "minute": 30
     },
     "recommendation_evaluation_recent": {
       "enabled": false,
-      "hour": 4,
-      "minute": 0
+      "hour": 0,
+      "minute": 45
     },
     "openlist_document_ingestion": {
       "enabled": false,
-      "hour": 5,
+      "hour": 7,
       "minute": 0
     },
     "xueqiu_document_ingestion": {
       "enabled": false,
-      "hour": 4,
+      "hour": 5,
       "minute": 0
     },
     "ths_document_ingestion": {
       "enabled": false,
-      "hour": 6,
+      "hour": 1,
       "minute": 0
     },
     "eastmoney_document_ingestion": {
       "enabled": false,
-      "hour": 7,
+      "hour": 3,
       "minute": 0
     },
     "consensus_notification": {
@@ -347,6 +347,11 @@
       "enabled": false,
       "hour": 8,
       "minute": 30
+    },
+    "notification_ingestion_deadline": {
+      "enabled": false,
+      "hour": 9,
+      "minute": 15
     }
   },
   "notifications": {
@@ -374,6 +379,18 @@
       "min_article_count": 3,
       "recommendation_lookback_days": 3,
       "max_items": 30
+    },
+    "alerts": {
+      "enabled": false,
+      "topic": "financesys-alerts",
+      "priority": 4,
+      "check_interval_seconds": 60,
+      "openlist_check": {
+        "enabled": false,
+        "hour": 7,
+        "minute": 30
+      },
+      "market_missing_spike_ratio": 1.5
     }
   },
   "trading": {

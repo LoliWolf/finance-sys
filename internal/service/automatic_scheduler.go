@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,17 +18,36 @@ import (
 
 const maxScheduledTasksPerTick = 100
 
+// ingestionTaskTypes are the document sources whose same-day results the
+// morning digests wait for.
+var ingestionTaskTypes = []domain.ScheduledTaskType{
+	domain.ScheduledTaskTypeOpenListDocuments,
+	domain.ScheduledTaskTypeXueqiuDocuments,
+	domain.ScheduledTaskTypeTHSDocuments,
+	domain.ScheduledTaskTypeEastmoneyDocuments,
+}
+
+var (
+	// ErrTaskAlreadyActive means a run of the same task is still queued or running.
+	ErrTaskAlreadyActive = errors.New("a run of this task is already queued or running")
+	// ErrTaskNotRerunnable means the task type cannot be rerun from the operations page.
+	ErrTaskNotRerunnable = errors.New("task type cannot be rerun")
+)
+
 type AutomaticScheduler struct {
 	tasks             *ScheduledTaskService
 	marketData        *MarketDataService
 	evaluation        *RecommendationEvaluationService
 	externalDocuments *ExternalDocumentIngestionService
 	notifications     *NotificationService
+	alerts            *OperationAlertService
 	trading           *tradingservice.Service
 	runtime           *config.Runtime
 	logger            *slog.Logger
 	workerID          string
 	now               func() time.Time
+	// digestHoldLoggedFor is only touched by the enqueue lane.
+	digestHoldLoggedFor string
 }
 
 func NewAutomaticScheduler(
@@ -36,6 +56,7 @@ func NewAutomaticScheduler(
 	evaluation *RecommendationEvaluationService,
 	externalDocuments *ExternalDocumentIngestionService,
 	notifications *NotificationService,
+	alerts *OperationAlertService,
 	trading *tradingservice.Service,
 	runtime *config.Runtime,
 	logger *slog.Logger,
@@ -50,6 +71,7 @@ func NewAutomaticScheduler(
 		evaluation:        evaluation,
 		externalDocuments: externalDocuments,
 		notifications:     notifications,
+		alerts:            alerts,
 		trading:           trading,
 		runtime:           runtime,
 		logger:            logger,
@@ -116,7 +138,32 @@ func (s *AutomaticScheduler) Run(ctx context.Context) {
 		lanes.Add(1)
 		go func(lane string) { defer lanes.Done(); s.runLane(ctx, lane) }(lane)
 	}
+	if s.alerts != nil {
+		lanes.Add(1)
+		go func() { defer lanes.Done(); s.runAlertLane(ctx) }()
+	}
 	lanes.Wait()
+}
+
+// runAlertLane checks for operational problems on its own clock so a slow
+// OpenList listing or desk probe never delays task claims.
+func (s *AutomaticScheduler) runAlertLane(ctx context.Context) {
+	for {
+		interval := time.Minute
+		if cfg := s.runtime.Config(); cfg != nil && cfg.Notifications.Alerts.Enabled {
+			interval = time.Duration(cfg.Notifications.Alerts.CheckIntervalSeconds) * time.Second
+			if err := s.alerts.Check(ctx, cfg); err != nil && s.logger != nil {
+				s.logger.ErrorContext(ctx, "operation alert check failed", "error", err.Error())
+			}
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
 }
 
 // Scheduling and trading task claims remain responsive while OCR/OpenList jobs
@@ -328,6 +375,7 @@ func (s *AutomaticScheduler) enqueueDueTasks(ctx context.Context, cfg *config.Co
 
 	// Digests catch up later the same day after a restart; the delivery ledger
 	// keeps a late run from repeating anything.
+	holdChecked, holdDigests := false, false
 	for _, notification := range []struct {
 		taskType domain.ScheduledTaskType
 		schedule config.DailyTaskScheduleConfig
@@ -340,6 +388,16 @@ func (s *AutomaticScheduler) enqueueDueTasks(ctx context.Context, cfg *config.Co
 		}
 		scheduledAt := dailyScheduledAt(now, notification.schedule.Hour, notification.schedule.Minute)
 		if !now.Before(scheduledAt) {
+			if !holdChecked {
+				hold, err := s.holdDigestsForIngestion(ctx, cfg, now)
+				if err != nil {
+					return err
+				}
+				holdChecked, holdDigests = true, hold
+			}
+			if holdDigests {
+				continue
+			}
 			if _, _, err := s.tasks.Enqueue(ctx, notification.taskType, scheduledAt.Format(time.DateOnly), scheduledAt, NotificationTaskInput{}); err != nil {
 				return fmt.Errorf("enqueue %s task: %w", notification.taskType, err)
 			}
@@ -404,6 +462,31 @@ func (s *AutomaticScheduler) enqueueDueTasks(ctx context.Context, cfg *config.Co
 func dailyScheduledAt(now time.Time, hour int, minute int) time.Time {
 	year, month, day := now.Date()
 	return time.Date(year, month, day, hour, minute, 0, 0, now.Location())
+}
+
+// holdDigestsForIngestion keeps the morning digests waiting while any of
+// today's document ingestion runs is still queued or running, so the digest
+// includes that run's recommendations, but never past the configured deadline.
+// A source that never started today (disabled, or its start minute was missed)
+// does not hold anything.
+func (s *AutomaticScheduler) holdDigestsForIngestion(ctx context.Context, cfg *config.Config, now time.Time) (bool, error) {
+	deadline := cfg.Scheduler.NotificationIngestionDeadline
+	if !deadline.Enabled || !now.Before(dailyScheduledAt(now, deadline.Hour, deadline.Minute)) {
+		return false, nil
+	}
+	today := now.Format(time.DateOnly)
+	unfinished, err := s.tasks.CountUnfinished(ctx, today, ingestionTaskTypes...)
+	if err != nil {
+		return false, fmt.Errorf("check unfinished document ingestion before the digests: %w", err)
+	}
+	if unfinished > 0 && s.digestHoldLoggedFor != today {
+		s.digestHoldLoggedFor = today
+		if s.logger != nil {
+			s.logger.InfoContext(ctx, "morning digests wait for document ingestion", "unfinished_runs", unfinished,
+				"deadline", fmt.Sprintf("%02d:%02d", deadline.Hour, deadline.Minute))
+		}
+	}
+	return unfinished > 0, nil
 }
 
 // OpenList never catches up outside its daily start minute after a restart.
@@ -515,10 +598,83 @@ func (s *AutomaticScheduler) enqueueManualWireDeskRun(ctx context.Context, desc 
 		return nil, fmt.Errorf("max_articles must not be negative")
 	}
 	request.Manual = true
+	return s.enqueueManual(ctx, taskType, request)
+}
+
+// enqueueManual queues an out-of-schedule run that the task's own lane picks
+// up immediately; it never runs inline in an HTTP request.
+func (s *AutomaticScheduler) enqueueManual(ctx context.Context, taskType domain.ScheduledTaskType, input any) (*db_model.ScheduledTaskRun, error) {
 	now := s.now()
-	key := "manual-" + now.UTC().Format("20060102T150405.000000000Z")
-	_, run, err := s.tasks.Enqueue(ctx, taskType, key, now, request)
+	_, run, err := s.tasks.Enqueue(ctx, taskType, "manual-"+now.UTC().Format("20060102T150405.000000000Z"), now, input)
 	return run, err
+}
+
+// EnqueueManualOpenListRun queues an out-of-schedule OpenList scan.
+func (s *AutomaticScheduler) EnqueueManualOpenListRun(ctx context.Context, request OpenListDocumentIngestionRequest) (*db_model.ScheduledTaskRun, error) {
+	cfg := s.runtime.Config()
+	if cfg == nil || !cfg.ExternalDocuments.OpenList.Enabled {
+		return nil, fmt.Errorf("OpenList document ingestion is disabled")
+	}
+	request.Manual = true
+	return s.enqueueManual(ctx, domain.ScheduledTaskTypeOpenListDocuments, request)
+}
+
+// RerunTask queues a manual run of the same task with the same input as an
+// earlier run. Trading tasks stay with their own controls.
+func (s *AutomaticScheduler) RerunTask(ctx context.Context, runID int64) (*db_model.ScheduledTaskRun, error) {
+	original, err := s.tasks.Get(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	taskType := domain.ScheduledTaskType(original.TaskType)
+	if !rerunnableTaskTypes[taskType] {
+		return nil, fmt.Errorf("%w: %s", ErrTaskNotRerunnable, taskType)
+	}
+	active, err := s.tasks.CountActive(ctx, taskType)
+	if err != nil {
+		return nil, err
+	}
+	if active > 0 {
+		return nil, fmt.Errorf("%w: %s", ErrTaskAlreadyActive, taskType)
+	}
+	switch taskType {
+	case domain.ScheduledTaskTypeOpenListDocuments:
+		var request OpenListDocumentIngestionRequest
+		if err := json.Unmarshal(original.InputJSON, &request); err != nil {
+			return nil, fmt.Errorf("decode OpenList run %d input: %w", runID, err)
+		}
+		return s.EnqueueManualOpenListRun(ctx, request)
+	case domain.ScheduledTaskTypeXueqiuDocuments, domain.ScheduledTaskTypeTHSDocuments, domain.ScheduledTaskTypeEastmoneyDocuments:
+		var request WireDeskIngestionRequest
+		if err := json.Unmarshal(original.InputJSON, &request); err != nil {
+			return nil, fmt.Errorf("decode %s run %d input: %w", taskType, runID, err)
+		}
+		desc := map[domain.ScheduledTaskType]wireDeskSource{
+			domain.ScheduledTaskTypeXueqiuDocuments:    xueqiuWireDesk,
+			domain.ScheduledTaskTypeTHSDocuments:       thsWireDesk,
+			domain.ScheduledTaskTypeEastmoneyDocuments: eastmoneyWireDesk,
+		}[taskType]
+		return s.enqueueManualWireDeskRun(ctx, desc, taskType, request)
+	case domain.ScheduledTaskTypeConsensusNotification:
+		return s.EnqueueManualNotificationRun(ctx, NotificationKindConsensus)
+	case domain.ScheduledTaskTypeTopBloggerNotification:
+		return s.EnqueueManualNotificationRun(ctx, NotificationKindTopBlogger)
+	default:
+		// Market data, evaluation and master data runs repeat their input as is.
+		return s.enqueueManual(ctx, taskType, json.RawMessage(original.InputJSON))
+	}
+}
+
+var rerunnableTaskTypes = map[domain.ScheduledTaskType]bool{
+	domain.ScheduledTaskTypeStockDailyPreviousDay:  true,
+	domain.ScheduledTaskTypeEvaluationRecent:       true,
+	domain.ScheduledTaskTypeOpenListDocuments:      true,
+	domain.ScheduledTaskTypeSecurityMasterRefresh:  true,
+	domain.ScheduledTaskTypeXueqiuDocuments:        true,
+	domain.ScheduledTaskTypeTHSDocuments:           true,
+	domain.ScheduledTaskTypeEastmoneyDocuments:     true,
+	domain.ScheduledTaskTypeConsensusNotification:  true,
+	domain.ScheduledTaskTypeTopBloggerNotification: true,
 }
 
 func (s *AutomaticScheduler) notificationHandler(kind string) ScheduledTaskHandler {
@@ -549,9 +705,7 @@ func (s *AutomaticScheduler) EnqueueManualNotificationRun(ctx context.Context, k
 	default:
 		return nil, fmt.Errorf("unsupported notification kind %q", kind)
 	}
-	now := s.now()
-	_, run, err := s.tasks.Enqueue(ctx, taskType, "manual-"+now.UTC().Format("20060102T150405.000000000Z"), now, NotificationTaskInput{Manual: true})
-	return run, err
+	return s.enqueueManual(ctx, taskType, NotificationTaskInput{Manual: true})
 }
 
 func (s *AutomaticScheduler) handleTradingDecision(ctx context.Context, rawInput json.RawMessage) (any, error) {

@@ -25,3 +25,12 @@ func (*MarketDataSyncMissingItemDML) CreateBatch(ctx context.Context, db *gorm.D
 	const batchSize = 300
 	return db.WithContext(ctx).Omit("id").CreateInBatches(models, batchSize).Error
 }
+
+// ExistsForSymbol reports whether the sync run recorded the security as missing.
+func (*MarketDataSyncMissingItemDML) ExistsForSymbol(ctx context.Context, db *gorm.DB, syncRunID int64, tsCode string) (bool, error) {
+	var count int64
+	err := db.WithContext(ctx).Model(&db_model.MarketDataSyncMissingItem{}).
+		Where("sync_run_id = ? AND ts_code = ?", syncRunID, tsCode).
+		Count(&count).Error
+	return count > 0, err
+}

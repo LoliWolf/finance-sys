@@ -115,38 +115,9 @@ func (c *Client) List(ctx context.Context, objectPath string) ([]Object, error) 
 
 func (c *Client) Discover(ctx context.Context, rootPath string, now time.Time, lookbackDays int, fullScan bool) ([]RemoteArticle, error) {
 	rootPath = cleanObjectPath(rootPath)
-	rootObjects, err := c.List(ctx, rootPath)
+	dateDirectories, err := c.DateDirectories(ctx, rootPath, now.Location())
 	if err != nil {
-		return nil, fmt.Errorf("list OpenList root %s: %w", rootPath, err)
-	}
-
-	dateDirectories := make([]DateDirectory, 0)
-	for _, object := range rootObjects {
-		if !object.IsDir {
-			continue
-		}
-		if articleDate, ok := parseDateDirectory(object.Name, now.Location()); ok {
-			dateDirectories = append(dateDirectories, DateDirectory{Path: joinObjectPath(rootPath, object.Name), ArticleDate: articleDate, Modified: object.Modified})
-			continue
-		}
-		if !strings.HasSuffix(strings.TrimSpace(object.Name), "月") {
-			continue
-		}
-		monthPath := joinObjectPath(rootPath, object.Name)
-		monthObjects, listErr := c.List(ctx, monthPath)
-		if listErr != nil {
-			return nil, fmt.Errorf("list OpenList month directory %s: %w", monthPath, listErr)
-		}
-		for _, child := range monthObjects {
-			if !child.IsDir {
-				continue
-			}
-			articleDate, ok := parseDateDirectory(child.Name, now.Location())
-			if !ok {
-				continue
-			}
-			dateDirectories = append(dateDirectories, DateDirectory{Path: joinObjectPath(monthPath, child.Name), ArticleDate: articleDate, Modified: child.Modified})
-		}
+		return nil, err
 	}
 
 	// ArticleDate is a date-only UTC value; compare calendar labels rather than
@@ -192,6 +163,71 @@ func (c *Client) Discover(ctx context.Context, rootPath string, now time.Time, l
 		return articles[i].ArticleDate.Before(articles[j].ArticleDate)
 	})
 	return articles, nil
+}
+
+// DateDirectories lists the dated article directories directly under the root
+// and inside its month ("12月") directories.
+func (c *Client) DateDirectories(ctx context.Context, rootPath string, location *time.Location) ([]DateDirectory, error) {
+	rootPath = cleanObjectPath(rootPath)
+	rootObjects, err := c.List(ctx, rootPath)
+	if err != nil {
+		return nil, fmt.Errorf("list OpenList root %s: %w", rootPath, err)
+	}
+	dateDirectories := make([]DateDirectory, 0)
+	for _, object := range rootObjects {
+		if !object.IsDir {
+			continue
+		}
+		if articleDate, ok := parseDateDirectory(object.Name, location); ok {
+			dateDirectories = append(dateDirectories, DateDirectory{Path: joinObjectPath(rootPath, object.Name), ArticleDate: articleDate, Modified: object.Modified})
+			continue
+		}
+		if !strings.HasSuffix(strings.TrimSpace(object.Name), "月") {
+			continue
+		}
+		monthPath := joinObjectPath(rootPath, object.Name)
+		monthObjects, listErr := c.List(ctx, monthPath)
+		if listErr != nil {
+			return nil, fmt.Errorf("list OpenList month directory %s: %w", monthPath, listErr)
+		}
+		for _, child := range monthObjects {
+			if !child.IsDir {
+				continue
+			}
+			articleDate, ok := parseDateDirectory(child.Name, location)
+			if !ok {
+				continue
+			}
+			dateDirectories = append(dateDirectories, DateDirectory{Path: joinObjectPath(monthPath, child.Name), ArticleDate: articleDate, Modified: child.Modified})
+		}
+	}
+	return dateDirectories, nil
+}
+
+// LatestDateDirectory is the newest dated directory and how many PDFs it
+// holds; ok is false when the root has no dated directory at all.
+func (c *Client) LatestDateDirectory(ctx context.Context, rootPath string, location *time.Location) (DateDirectory, int, bool, error) {
+	directories, err := c.DateDirectories(ctx, rootPath, location)
+	if err != nil || len(directories) == 0 {
+		return DateDirectory{}, 0, false, err
+	}
+	latest := directories[0]
+	for _, directory := range directories[1:] {
+		if directory.ArticleDate.After(latest.ArticleDate) {
+			latest = directory
+		}
+	}
+	objects, err := c.List(ctx, latest.Path)
+	if err != nil {
+		return DateDirectory{}, 0, false, fmt.Errorf("list OpenList date directory %s: %w", latest.Path, err)
+	}
+	pdfs := 0
+	for _, object := range objects {
+		if !object.IsDir && strings.EqualFold(path.Ext(object.Name), ".pdf") {
+			pdfs++
+		}
+	}
+	return latest, pdfs, true, nil
 }
 
 func (c *Client) Download(ctx context.Context, objectPath string, maxBytes int64) ([]byte, error) {

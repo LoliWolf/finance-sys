@@ -342,6 +342,10 @@ type SchedulerConfig struct {
 	EastmoneyDocumentIngestion     DailyTaskScheduleConfig `json:"eastmoney_document_ingestion"`
 	ConsensusNotification          DailyTaskScheduleConfig `json:"consensus_notification"`
 	TopBloggerNotification         DailyTaskScheduleConfig `json:"top_blogger_notification"`
+	// NotificationIngestionDeadline holds the morning digests back while any
+	// of the day's document ingestion runs is still queued or running, but
+	// never past this time.
+	NotificationIngestionDeadline DailyTaskScheduleConfig `json:"notification_ingestion_deadline"`
 }
 
 type DailyTaskScheduleConfig struct {
@@ -356,6 +360,7 @@ type NotificationsConfig struct {
 	Ntfy        NtfyNotificationConfig       `json:"ntfy"`
 	Consensus   ConsensusNotificationConfig  `json:"consensus"`
 	TopBloggers TopBloggerNotificationConfig `json:"top_bloggers"`
+	Alerts      OperationAlertConfig         `json:"alerts"`
 }
 
 type NtfyNotificationConfig struct {
@@ -367,6 +372,23 @@ type NtfyNotificationConfig struct {
 	LinkBaseURL      string `json:"link_base_url"`
 	RequestTimeoutMS int    `json:"request_timeout_ms"`
 	Priority         int    `json:"priority"`
+}
+
+// OperationAlertConfig publishes operational problems (failed or missed runs,
+// desks that stop answering, a missing upstream OpenList directory) to their
+// own topic on the digest ntfy server. Every alert is sent once.
+type OperationAlertConfig struct {
+	Enabled              bool   `json:"enabled"`
+	Topic                string `json:"topic"`
+	Priority             int    `json:"priority"`
+	CheckIntervalSeconds int    `json:"check_interval_seconds"`
+	// OpenListCheck is when the previous trading day's OpenList directory is
+	// expected to exist.
+	OpenListCheck DailyTaskScheduleConfig `json:"openlist_check"`
+	// MarketMissingSpikeRatio flags a stock daily sync whose missing-item count
+	// exceeds the median of the previous seven syncs by this factor; suspended
+	// stocks and unlisted fund codes make some missing items normal.
+	MarketMissingSpikeRatio float64 `json:"market_missing_spike_ratio"`
 }
 
 // ConsensusNotificationConfig pushes symbols that at least MinBloggers distinct
