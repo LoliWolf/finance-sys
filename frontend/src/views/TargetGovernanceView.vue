@@ -11,7 +11,7 @@ const PAGE_SIZE = 80
 const suggestionLabels: Record<TargetSuggestion, string> = { RESOLVABLE: '现在已能识别', UNIQUE: '唯一匹配', CANDIDATES: '需人工确认', NONE: '无候选' }
 const basisLabels: Record<TargetCandidate['basis'], string> = { NAME: '同名', ALIAS: '别名', CODE: '代码', NAME_PREFIX: '名称开头', NAME_SUFFIX: '名称结尾', NAME_CONTAINS: '字面相近', ETF_MANAGER: '指数+基金公司', ETF_INDEX: '跟踪指数', SECTOR: '板块', SEARCH: '手动搜索' }
 const decisionLabels = { ALIAS: '已映射', SUPPLEMENTED: '已排队补分析', NON_TARGET: '非标的' } as const
-const assetLabels: Record<string, string> = { STOCK: 'A 股', ETF: 'ETF', SECTOR: '板块' }
+const assetLabels: Record<string, string> = { STOCK: 'A 股', ETF: 'ETF', SECTOR: '板块', HK_STOCK: '港股' }
 
 const overview = ref<TargetGovernanceOverview | null>(null)
 const loading = ref(true)

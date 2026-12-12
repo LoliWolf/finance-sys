@@ -129,11 +129,11 @@ onMounted(initialize)
     <section class="filter-bar">
       <div class="field"><label>观察窗口</label><div class="segmented"><button v-for="value in windowOptions" :key="value" type="button" :class="{ active: windowDays === value }" @click="windowDays = value">{{ value }} 日</button></div></div>
       <div class="field grow"><label>页内搜索</label><div style="position:relative"><Search :size="15" style="position:absolute;left:11px;top:12px;color:#8e867c"/><input v-model="search" style="padding-left:34px" placeholder="名称、代码或行业" /></div></div>
-		<div class="field"><label>市场</label><select v-model="market"><option value="">全部</option><option value="SH">沪市</option><option value="SZ">深市</option><option value="BJ">北交所</option><option value="DC">东方财富板块</option></select></div>
-		<div class="field"><label>资产</label><select v-model="assetType"><option value="">全部</option><option value="A_SHARE">A 股</option><option value="ETF">ETF</option><option value="SECTOR">板块指数</option></select></div>
+		<div class="field"><label>市场</label><select v-model="market"><option value="">全部</option><option value="SH">沪市</option><option value="SZ">深市</option><option value="BJ">北交所</option><option value="DC">东方财富板块</option><option value="HK">港股</option></select></div>
+		<div class="field"><label>资产</label><select v-model="assetType"><option value="">全部</option><option value="A_SHARE">A 股</option><option value="ETF">ETF</option><option value="SECTOR">板块指数</option><option value="HK_STOCK">港股</option></select></div>
       <div class="field"><label>最少样本</label><input v-model.number="minSampleCount" type="number" min="0" /></div>
       <div class="field"><label>排序</label><select v-model="sort"><option value="sample_count">热度</option><option value="win_rate">胜率</option><option value="win_rate_lower">胜率下限（95%）</option><option value="avg_return">平均收益</option><option value="excess_return">平均超额</option></select></div>
-      <div v-if="benchmarkOptions.length > 1" class="field"><label>超额基准</label><select v-model="benchmark"><option v-for="item in benchmarkOptions" :key="item.ts_code" :value="item.default ? '' : item.ts_code">{{ item.name || item.ts_code }}{{ item.default ? '（默认）' : '' }}</option></select></div>
+      <div v-if="benchmarkOptions.length > 1" class="field"><label title="港股始终对比恒生指数">超额基准</label><select v-model="benchmark"><option v-for="item in benchmarkOptions" :key="item.ts_code" :value="item.default ? '' : item.ts_code">{{ item.name || item.ts_code }}{{ item.default ? '（默认）' : '' }}</option></select></div>
       <button class="button primary" type="button" @click="load">应用筛选</button>
     </section>
 

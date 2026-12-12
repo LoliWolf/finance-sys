@@ -281,12 +281,12 @@ onMounted(initialize)
       </div>
       <div class="field"><label>推荐开始</label><input v-model="dateFrom" type="date" /></div>
       <div class="field"><label>推荐结束</label><input v-model="dateTo" type="date" /></div>
-		<div class="field"><label>市场</label><select v-model="market"><option value="">全部</option><option value="SH">沪市</option><option value="SZ">深市</option><option value="BJ">北交所</option><option value="DC">东方财富板块</option></select></div>
-		<div class="field"><label>资产</label><select v-model="assetType"><option value="">全部</option><option value="A_SHARE">A 股</option><option value="ETF">ETF</option><option value="SECTOR">板块指数</option></select></div>
+		<div class="field"><label>市场</label><select v-model="market"><option value="">全部</option><option value="SH">沪市</option><option value="SZ">深市</option><option value="BJ">北交所</option><option value="DC">东方财富板块</option><option value="HK">港股</option></select></div>
+		<div class="field"><label>资产</label><select v-model="assetType"><option value="">全部</option><option value="A_SHARE">A 股</option><option value="ETF">ETF</option><option value="SECTOR">板块指数</option><option value="HK_STOCK">港股</option></select></div>
       <div class="field"><label>方向</label><select v-model="direction"><option value="">全部</option><option value="LONG">做多</option><option value="SHORT">做空</option></select></div>
       <div class="field"><label>最少样本</label><input v-model.number="minSampleCount" type="number" min="0" max="1000" /></div>
       <div class="field"><label>排序</label><select v-model="sort"><option v-for="value in sortOptions" :key="value" :value="value">{{ rankingSortLabels[value] || value }}</option></select></div>
-      <div v-if="benchmarkOptions.length > 1" class="field"><label>超额基准</label><select v-model="benchmark" data-testid="benchmark-select"><option v-for="item in benchmarkOptions" :key="item.ts_code" :value="item.default ? '' : item.ts_code">{{ item.name || item.ts_code }}{{ item.default ? '（默认）' : '' }}</option></select></div>
+      <div v-if="benchmarkOptions.length > 1" class="field"><label title="港股始终对比恒生指数">超额基准</label><select v-model="benchmark" data-testid="benchmark-select"><option v-for="item in benchmarkOptions" :key="item.ts_code" :value="item.default ? '' : item.ts_code">{{ item.name || item.ts_code }}{{ item.default ? '（默认）' : '' }}</option></select></div>
       <button class="button primary" type="button" @click="load">应用筛选</button>
     </section>
 

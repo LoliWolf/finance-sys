@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +20,7 @@ import (
 type operationsService interface {
 	Overview(context.Context, int) (*service.OperationsOverview, error)
 	Rerun(context.Context, int64) (*db_model.ScheduledTaskRun, error)
+	EnqueueHKDailySync(context.Context, service.HKDailySyncRequest) (*db_model.ScheduledTaskRun, error)
 }
 
 // handleOperationsOverview serves the operations page; ?days= picks 1-31 days.
@@ -64,6 +67,32 @@ func (s *Server) handleRerunScheduledTask(w http.ResponseWriter, r *http.Request
 		return
 	case errors.Is(err, service.ErrTaskNotRerunnable):
 		writeError(w, http.StatusBadRequest, err)
+		return
+	case err != nil:
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"task_run_id": run.ID, "task_type": run.TaskType, "task_key": run.TaskKey, "status": run.Status})
+}
+
+// handleEnqueueHKDailySync queues a manual HK quote sync; the body may set
+// end_date (YYYY-MM-DD, default yesterday).
+func (s *Server) handleEnqueueHKDailySync(w http.ResponseWriter, r *http.Request) {
+	if s.operations == nil {
+		writeError(w, http.StatusNotImplemented, errors.New("HK daily sync is not available"))
+		return
+	}
+	var request service.HKDailySyncRequest
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	run, err := s.operations.EnqueueHKDailySync(r.Context(), request)
+	switch {
+	case errors.Is(err, service.ErrTaskAlreadyActive):
+		writeError(w, http.StatusConflict, err)
 		return
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err)

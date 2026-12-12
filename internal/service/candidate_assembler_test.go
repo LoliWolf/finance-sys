@@ -355,3 +355,24 @@ func testIntent(symbol string) domain.PlanIntent {
 		Confidence:     0.81,
 	}
 }
+
+func TestCandidateAssemblerResolvesHKStocksAndPrefersTheAShareOfAnAHPair(t *testing.T) {
+	aShare := domain.SecurityMaster{TSCode: "601318.SH", Symbol: "601318", Name: "中国平安", Market: "SH", AssetType: "STOCK", ListStatus: "L", IsActive: true}
+	hShare := domain.SecurityMaster{TSCode: "02318.HK", Symbol: "02318", Name: "中国平安", Market: "HK", AssetType: "HK_STOCK", ListStatus: "L", IsActive: true}
+	meituan := domain.SecurityMaster{TSCode: "03690.HK", Symbol: "03690", Name: "美团-W", Market: "HK", AssetType: "HK_STOCK", ListStatus: "L", IsActive: true}
+	assembler := service.NewCandidateAssembler(fakeSecurityLookup{
+		"中国平安":   {DirectMatches: []domain.SecurityMaster{aShare, hShare}},
+		"中国平安H股": {AliasMatches: []domain.SecurityAliasMatch{{Alias: domain.SecurityAlias{Alias: "中国平安H股"}, Security: hShare}}},
+		"美团":     {AliasMatches: []domain.SecurityAliasMatch{{Alias: domain.SecurityAlias{Alias: "美团"}, Security: meituan}}},
+	}, nil)
+
+	trackable, _, err := assembler.Assemble(context.Background(), []domain.PlanIntent{testIntent("中国平安"), testIntent("中国平安H股"), testIntent("美团")})
+	require.NoError(t, err)
+	require.Len(t, trackable, 3)
+	require.Equal(t, "601318.SH", trackable[0].TSCode)
+	require.Equal(t, domain.AssetTypeAShare, trackable[0].AssetType)
+	require.Equal(t, "02318.HK", trackable[1].TSCode)
+	require.Equal(t, domain.AssetTypeHKStock, trackable[1].AssetType)
+	require.Equal(t, domain.MarketHK, trackable[1].Market)
+	require.Equal(t, "03690.HK", trackable[2].TSCode)
+}

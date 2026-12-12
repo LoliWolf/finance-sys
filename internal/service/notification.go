@@ -11,6 +11,7 @@ import (
 
 	"finance-sys/internal/config"
 	"finance-sys/internal/dal"
+	"finance-sys/internal/domain"
 	"finance-sys/internal/domain/db_model"
 	"finance-sys/internal/ntfy"
 	"finance-sys/internal/stats"
@@ -499,6 +500,9 @@ func securityLabel(name string, tsCode string, assetType string) string {
 	}
 	if strings.EqualFold(assetType, "SECTOR") {
 		label += "（板块）"
+	}
+	if strings.EqualFold(assetType, string(domain.AssetTypeHKStock)) {
+		label += "（港股）"
 	}
 	return label
 }

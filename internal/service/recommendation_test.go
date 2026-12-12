@@ -98,7 +98,7 @@ func TestRecommendationEventFromSectorIntentUsesActualParseRun(t *testing.T) {
 		Thesis:     "CPO 板块景气度提升",
 	}
 
-	event := recommendationEventFromSectorIntent(
+	event := recommendationEventFromTrackedIntent(
 		document,
 		blogger,
 		913,
@@ -115,6 +115,28 @@ func TestRecommendationEventFromSectorIntentUsesActualParseRun(t *testing.T) {
 	require.Equal(t, time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC), event.RecommendDate)
 	require.Equal(t, int64(16), event.ConfigVersion)
 	require.Equal(t, sectorRecommendationRuleVersion, event.RuleVersion)
+}
+
+func TestRecommendationEventFromHKIntentKeepsHKIdentity(t *testing.T) {
+	blogger := db_model.Blogger{ID: 3, NormalizedName: "alice"}
+	intent := domain.TrackablePlanIntent{
+		TSCode:     "00700.HK",
+		AssetType:  domain.AssetTypeHKStock,
+		Market:     domain.MarketHK,
+		Direction:  domain.TradeDirectionLong,
+		Confidence: 0.8,
+		Thesis:     "游戏版号恢复",
+	}
+
+	event := recommendationEventFromTrackedIntent(domain.Document{ID: 9}, blogger, 21, intent, time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), 104)
+
+	require.True(t, eventOnlyIntent(intent))
+	require.Equal(t, "00700.HK", event.Symbol)
+	require.Equal(t, "HK_STOCK", event.AssetType)
+	require.Equal(t, "HK", event.Market)
+	require.Nil(t, event.PlanID)
+	require.Equal(t, hkStockRecommendationRuleVersion, event.RuleVersion)
+	require.Equal(t, BuildRecommendationEventDedupeKey("alice", "", "00700.HK", "LONG", time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)), event.DedupeKey)
 }
 
 func recommendationTestPlan() domain.CandidatePlan {

@@ -204,8 +204,8 @@ onBeforeUnmount(() => {
 		<div class="field grow"><label>标的代码</label><div class="search-input"><Search :size="15" /><input v-model="symbol" placeholder="如 600519.SH 或 BK1128.DC" @keyup.enter="load(true)" /></div></div>
       <div class="field"><label>窗口状态（任一）</label><select v-model="status"><option value="">全部</option><option value="READY">已有结果</option><option value="PENDING">尚未到期</option><option value="INCOMPLETE">行情不全</option><option value="NO_SECURITY">未识别</option><option value="FAILED">失败</option></select></div>
       <div class="field"><label>方向</label><select v-model="direction"><option value="">全部</option><option value="LONG">看多</option><option value="SHORT">看空</option></select></div>
-		<div class="field"><label>市场</label><select v-model="market"><option value="">全部</option><option value="SH">沪市</option><option value="SZ">深市</option><option value="BJ">北交所</option><option value="DC">东方财富板块</option></select></div>
-		<div class="field"><label>资产</label><select v-model="assetType"><option value="">全部</option><option value="A_SHARE">A 股</option><option value="ETF">ETF</option><option value="SECTOR">板块指数</option></select></div>
+		<div class="field"><label>市场</label><select v-model="market"><option value="">全部</option><option value="SH">沪市</option><option value="SZ">深市</option><option value="BJ">北交所</option><option value="DC">东方财富板块</option><option value="HK">港股</option></select></div>
+		<div class="field"><label>资产</label><select v-model="assetType"><option value="">全部</option><option value="A_SHARE">A 股</option><option value="ETF">ETF</option><option value="SECTOR">板块指数</option><option value="HK_STOCK">港股</option></select></div>
       <div class="field"><label>推荐开始</label><input v-model="dateFrom" type="date" /></div>
       <div class="field"><label>推荐结束</label><input v-model="dateTo" type="date" /></div>
       <button class="button" type="button" :disabled="loading" @click="clearFilters">清除</button>

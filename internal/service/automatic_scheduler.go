@@ -102,6 +102,9 @@ func NewAutomaticScheduler(
 	if err := tasks.RegisterHandler(domain.ScheduledTaskTypeSecurityMasterRefresh, scheduler.handleSecurityMasterRefresh); err != nil {
 		return nil, err
 	}
+	if err := tasks.RegisterHandler(domain.ScheduledTaskTypeHKDailySync, scheduler.handleHKDailySync); err != nil {
+		return nil, err
+	}
 	if err := tasks.RegisterHandler(domain.ScheduledTaskTypeConsensusNotification, scheduler.notificationHandler(NotificationKindConsensus)); err != nil {
 		return nil, err
 	}
@@ -185,7 +188,7 @@ func (s *AutomaticScheduler) runLane(ctx context.Context, lane string) {
 					err = s.enqueueDueTasks(ctx, cfg, s.now().In(location))
 				}
 			} else {
-				types := []domain.ScheduledTaskType{domain.ScheduledTaskTypeStockDailyPreviousDay, domain.ScheduledTaskTypeEvaluationRecent, domain.ScheduledTaskTypeOpenListDocuments, domain.ScheduledTaskTypeSecurityMasterRefresh}
+				types := []domain.ScheduledTaskType{domain.ScheduledTaskTypeStockDailyPreviousDay, domain.ScheduledTaskTypeEvaluationRecent, domain.ScheduledTaskTypeOpenListDocuments, domain.ScheduledTaskTypeSecurityMasterRefresh, domain.ScheduledTaskTypeHKDailySync}
 				if lane == "trading" {
 					types = []domain.ScheduledTaskType{domain.ScheduledTaskTypeTradingPreopenDecision, domain.ScheduledTaskTypeTradingExitMonitor, domain.ScheduledTaskTypeTradingReconciliation, domain.ScheduledTaskTypeTradingEODSnapshot, domain.ScheduledTaskTypeTradingPreflight, domain.ScheduledTaskTypeTradingCancelOpen}
 				}
@@ -284,6 +287,22 @@ func (s *AutomaticScheduler) enqueueDueTasks(ctx context.Context, cfg *config.Co
 				StockDailySyncRequest{TradeDate: tradeDate},
 			); err != nil {
 				return fmt.Errorf("enqueue previous-day stock daily task: %w", err)
+			}
+		}
+	}
+
+	hkSchedule := cfg.Scheduler.HKDailySync
+	if hkSchedule.Enabled && cfg.MarketData.HK.Enabled {
+		scheduledAt := dailyScheduledAt(now, hkSchedule.Hour, hkSchedule.Minute)
+		if !now.Before(scheduledAt) {
+			if _, _, err := s.tasks.Enqueue(
+				ctx,
+				domain.ScheduledTaskTypeHKDailySync,
+				scheduledAt.Format(time.DateOnly),
+				scheduledAt,
+				HKDailySyncRequest{EndDate: scheduledAt.AddDate(0, 0, -1).Format(time.DateOnly)},
+			); err != nil {
+				return fmt.Errorf("enqueue HK daily sync task: %w", err)
 			}
 		}
 	}
@@ -520,6 +539,37 @@ func (s *AutomaticScheduler) handleSecurityMasterRefresh(ctx context.Context, ra
 	return s.marketData.RefreshSecurityMaster(ctx, request)
 }
 
+func (s *AutomaticScheduler) handleHKDailySync(ctx context.Context, rawInput json.RawMessage) (any, error) {
+	if s.marketData == nil {
+		return nil, fmt.Errorf("market data service is unavailable")
+	}
+	var request HKDailySyncRequest
+	if err := json.Unmarshal(rawInput, &request); err != nil {
+		return nil, fmt.Errorf("decode HK daily sync scheduled task input: %w", err)
+	}
+	return s.marketData.SyncHKDaily(ctx, request)
+}
+
+// EnqueueManualHKDailySync queues an out-of-schedule HK sync for the general
+// lane (admin API).
+func (s *AutomaticScheduler) EnqueueManualHKDailySync(ctx context.Context, request HKDailySyncRequest) (*db_model.ScheduledTaskRun, error) {
+	cfg := s.runtime.Config()
+	if cfg == nil || !cfg.MarketData.Enabled || !cfg.MarketData.HK.Enabled {
+		return nil, fmt.Errorf("market_data.hk is disabled")
+	}
+	if _, err := hkSyncEndDate(request.EndDate, cfg, s.now()); err != nil {
+		return nil, err
+	}
+	active, err := s.tasks.CountActive(ctx, domain.ScheduledTaskTypeHKDailySync)
+	if err != nil {
+		return nil, err
+	}
+	if active > 0 {
+		return nil, fmt.Errorf("%w: %s", ErrTaskAlreadyActive, domain.ScheduledTaskTypeHKDailySync)
+	}
+	return s.enqueueManual(ctx, domain.ScheduledTaskTypeHKDailySync, request)
+}
+
 func (s *AutomaticScheduler) handleEvaluationRecent(ctx context.Context, rawInput json.RawMessage) (any, error) {
 	if s.evaluation == nil {
 		return nil, fmt.Errorf("recommendation evaluation service is unavailable")
@@ -679,6 +729,7 @@ var rerunnableTaskTypes = map[domain.ScheduledTaskType]bool{
 	domain.ScheduledTaskTypeEastmoneyDocuments:     true,
 	domain.ScheduledTaskTypeConsensusNotification:  true,
 	domain.ScheduledTaskTypeTopBloggerNotification: true,
+	domain.ScheduledTaskTypeHKDailySync:            true,
 }
 
 func (s *AutomaticScheduler) notificationHandler(kind string) ScheduledTaskHandler {

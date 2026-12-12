@@ -155,6 +155,30 @@ func TestAnalyzerConvertsSectorCandidate(t *testing.T) {
 	require.Equal(t, domain.MarketDC, intents[0].Market)
 }
 
+func TestAnalyzerConvertsHongKongCandidate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		item := testCandidatePlanInput("美团", "03690.HK", "03690", "美团-W")
+		item.Security.AssetType = "HK_STOCK"
+		item.Security.Market = "HK"
+		writeAgentResponse(t, w, agentclient.ResolveDocumentResponse{
+			SchemaVersion:      agentclient.ResponseSchemaVersion,
+			AgentVersion:       "test-agent",
+			Status:             agentclient.AgentStatusResolved,
+			CandidatePlanInput: []agentclient.AgentCandidatePlanInput{item},
+		})
+	}))
+	defer server.Close()
+
+	analyzer := agentclient.NewAnalyzer(testRuntimeWithAgent(server.URL), nil)
+	intents, err := analyzer.Analyze(context.Background(), domain.Document{ID: 10}, domain.ParseRun{ID: 20, CleanedText: "推荐美团"})
+
+	require.NoError(t, err)
+	require.Len(t, intents, 1)
+	require.Equal(t, "03690.HK", intents[0].Symbol)
+	require.Equal(t, domain.AssetTypeHKStock, intents[0].AssetType)
+	require.Equal(t, domain.MarketHK, intents[0].Market)
+}
+
 func TestAnalyzerRejectsSchemaMismatch(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeAgentResponse(t, w, agentclient.ResolveDocumentResponse{

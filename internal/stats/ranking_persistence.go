@@ -69,7 +69,12 @@ func (s *Service) RankingPersistence(ctx context.Context, filter Filter, params 
 		if row.EntryDate == nil || row.ExitDate == nil {
 			continue
 		}
-		entry, exit := position[dateOnlyUTC(*row.EntryDate)], position[dateOnlyUTC(*row.ExitDate)]
+		entry, entryOK := position[dateOnlyUTC(*row.EntryDate)]
+		exit, exitOK := position[dateOnlyUTC(*row.ExitDate)]
+		if !entryOK || !exitOK {
+			// Only an HK row can enter or exit on a day A-shares were closed.
+			continue
+		}
 		byEntry[entry] = append(byEntry[entry], index)
 		byExit[exit] = append(byExit[exit], index)
 		latest = max(latest, exit)
@@ -98,11 +103,15 @@ func (s *Service) RankingPersistence(ctx context.Context, filter Filter, params 
 
 // persistenceAxis lists the market sessions spanned by the rows: the default
 // benchmark's quote dates plus every entry and exit date, so a benchmark gap
-// cannot drop a session that recommendations traded.
+// cannot drop a session that recommendations traded. HK rows fall onto this
+// A-share axis without adding their own sessions to it.
 func (s *Service) persistenceAxis(ctx context.Context, rows []metricRow) ([]time.Time, error) {
 	seen := make(map[time.Time]struct{})
 	var first, last time.Time
 	for _, row := range rows {
+		if isHKTSCode(row.TSCode) {
+			continue
+		}
 		for _, value := range []*time.Time{row.EntryDate, row.ExitDate} {
 			if value == nil {
 				continue

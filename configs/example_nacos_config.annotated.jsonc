@@ -280,6 +280,21 @@
       "preserve_raw_units": true,
       "store_raw_content": true,
       "missing_item_mark_enabled": true
+    },
+    // 港股跟踪。关闭时下一次证券主数据刷新会停用港股，港股名字照旧记为未追踪。
+    // 开启前须先部署接受 HK_STOCK 的分析 Agent。
+    "hk": {
+      "enabled": false,
+      // 港股行情单独标记来源，A 股与港股各自的交易日历互不混入；不得与 A 股行情来源相同。
+      "quote_source": "TUSHARE_HK",
+      // 港股超额对比的基准，取 Tushare index_global（hk_daily 不含港股 ETF，盈富基金 2800.HK 取不到）。
+      "benchmark_ts_code": "HSI",
+      // hk_basic 字段，写入证券主数据（仅 0、1 号 token 有该接口权限，刷新会按 token 顺序重试）。
+      "basic_fields": ["ts_code", "name", "fullname", "enname", "market", "list_status", "list_date", "delist_date"],
+      // 最近一次被推荐后继续同步行情的自然日数，须覆盖最长 90 个交易日的窗口。
+      "track_days": 200,
+      // 新跟踪的股票从首次被推荐前这么多自然日开始补行情。
+      "backfill_days": 10
     }
   },
   "evaluation": {
@@ -380,6 +395,12 @@
       "enabled": false,
       "hour": 8,
       "minute": 30
+    },
+    // 每天同步港股：上次之后的所有港股交易日、全部被跟踪港股与港股基准；漏跑会补上。
+    "hk_daily_sync": {
+      "enabled": false,
+      "hour": 0,
+      "minute": 35
     },
     "notification_ingestion_deadline": {
       // 两类推送到点时，若当天任一文档入库任务仍在排队或运行，就先等它跑完，但最晚等到该时间（之后照常推送并发告警）。

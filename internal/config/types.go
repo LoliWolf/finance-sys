@@ -232,6 +232,28 @@ type MarketDataConfig struct {
 	AsyncWorker    MarketDataWorkerConfig      `json:"async_worker"`
 	SecurityMaster SecurityMasterRefreshConfig `json:"security_master"`
 	StockDaily     StockDailySyncConfig        `json:"stock_daily"`
+	// HK tracks recommended Hong Kong stocks. Off keeps them out of the
+	// security master (the next refresh deactivates them), so they stay
+	// untrackable as before.
+	HK HKMarketDataConfig `json:"hk"`
+}
+
+type HKMarketDataConfig struct {
+	Enabled bool `json:"enabled"`
+	// QuoteSource labels HK quotes apart from A-share ones, so each market
+	// keeps its own trading calendar.
+	QuoteSource string `json:"quote_source"`
+	// BenchmarkTSCode is a Tushare index_global code (HSI); HK excess returns
+	// compare with it, as hk_daily carries no HK ETF.
+	BenchmarkTSCode string `json:"benchmark_ts_code"`
+	// BasicFields are the hk_basic fields stored in the security master.
+	BasicFields []string `json:"basic_fields"`
+	// TrackDays keeps syncing a stock this many calendar days after its latest
+	// recommendation; it must outlast the longest evaluation window.
+	TrackDays int `json:"track_days"`
+	// BackfillDays starts a newly tracked stock this many calendar days before
+	// its first recommendation.
+	BackfillDays int `json:"backfill_days"`
 }
 
 type MarketDataTushareConfig struct {
@@ -348,6 +370,9 @@ type SchedulerConfig struct {
 	EastmoneyDocumentIngestion     DailyTaskScheduleConfig `json:"eastmoney_document_ingestion"`
 	ConsensusNotification          DailyTaskScheduleConfig `json:"consensus_notification"`
 	TopBloggerNotification         DailyTaskScheduleConfig `json:"top_blogger_notification"`
+	// HKDailySync fetches the HK sessions since the last one stored for every
+	// tracked HK stock, plus the HK benchmark; missed days catch up.
+	HKDailySync DailyTaskScheduleConfig `json:"hk_daily_sync"`
 	// NotificationIngestionDeadline holds the morning digests back while any
 	// of the day's document ingestion runs is still queued or running, but
 	// never past this time.

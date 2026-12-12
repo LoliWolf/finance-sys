@@ -46,6 +46,7 @@ type MarketDataService struct {
 	runtime        *config.Runtime
 	provider       marketdata.StockDailyProvider
 	masterProvider marketdata.SecurityMasterProvider
+	hkProvider     marketdata.HKQuoteProvider
 	logger         *slog.Logger
 }
 
@@ -79,7 +80,8 @@ type stockDailyProviderRow struct {
 
 func NewMarketDataService(db *gorm.DB, runtime *config.Runtime, provider marketdata.StockDailyProvider, logger *slog.Logger) *MarketDataService {
 	masterProvider, _ := provider.(marketdata.SecurityMasterProvider)
-	return &MarketDataService{db: db, runtime: runtime, provider: provider, masterProvider: masterProvider, logger: logger}
+	hkProvider, _ := provider.(marketdata.HKQuoteProvider)
+	return &MarketDataService{db: db, runtime: runtime, provider: provider, masterProvider: masterProvider, hkProvider: hkProvider, logger: logger}
 }
 
 func (s *MarketDataService) CreateStockDailySyncRun(ctx context.Context, request StockDailySyncRequest) (*StockDailySyncResponse, error) {

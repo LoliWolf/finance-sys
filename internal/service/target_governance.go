@@ -57,6 +57,10 @@ const (
 
 var ErrInvalidTargetDecision = errors.New("invalid target decision")
 
+// governanceAssetTypes are the security master types a target name can be
+// mapped to: the trackable ones. HK stocks only appear while HK tracking is on.
+var governanceAssetTypes = []string{"STOCK", "ETF", "SECTOR", securityAssetTypeHKStock}
+
 // TargetGovernanceService lists the untrackable target names of recent
 // analyses with what they could mean, records the operator's decisions
 // (an alias to a security, or not a target), and supplements the documents
@@ -237,7 +241,7 @@ func newIndexedName(model db_model.SecurityMaster) indexedName {
 }
 
 func (s *TargetGovernanceService) loadSecurityIndex(ctx context.Context) (*securityIndex, error) {
-	models, err := dal.SecurityMasters.QueryActiveByAssetTypes(ctx, s.db, []string{"STOCK", "ETF", "SECTOR"})
+	models, err := dal.SecurityMasters.QueryActiveByAssetTypes(ctx, s.db, governanceAssetTypes)
 	if err != nil {
 		return nil, fmt.Errorf("load securities for target suggestions: %w", err)
 	}
@@ -253,7 +257,7 @@ func (s *TargetGovernanceService) loadSecurityIndex(ctx context.Context) (*secur
 		key := NormalizeSecurityAlias(foldSecurityName(model.Name))
 		index.byName[key] = append(index.byName[key], model.ID)
 		switch model.AssetType {
-		case "STOCK":
+		case "STOCK", securityAssetTypeHKStock:
 			index.stocks = append(index.stocks, newIndexedName(model))
 		case "SECTOR":
 			index.sectors = append(index.sectors, newIndexedName(model))
@@ -297,6 +301,21 @@ func (x *securityIndex) candidate(id int64, basis string) TargetCandidate {
 	return TargetCandidate{SecurityMasterID: model.ID, TSCode: model.TSCode, Name: model.Name, AssetType: model.AssetType, Basis: basis}
 }
 
+// preferDomestic applies the resolver's A/H rule to known names: an HK stock
+// sharing its name with an A-share, ETF or board yields to it.
+func (x *securityIndex) preferDomestic(ids []int64) []int64 {
+	domestic := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if x.byID[id].AssetType != securityAssetTypeHKStock {
+			domestic = append(domestic, id)
+		}
+	}
+	if len(domestic) == 0 {
+		return ids
+	}
+	return domestic
+}
+
 func (x *securityIndex) etfCandidate(etf indexedETF, basis string) TargetCandidate {
 	candidate := x.candidate(etf.model.ID, basis)
 	if etf.amount > 0 {
@@ -313,7 +332,7 @@ func (x *securityIndex) etfCandidate(etf indexedETF, basis string) TargetCandida
 func (x *securityIndex) suggest(raw string) (string, []TargetCandidate) {
 	folded := foldSecurityName(strings.TrimSpace(raw))
 	key := NormalizeSecurityAlias(folded)
-	known := uniqueIDs(append(append([]int64{}, x.byName[key]...), x.byAlias[key]...))
+	known := x.preferDomestic(uniqueIDs(append(append([]int64{}, x.byName[key]...), x.byAlias[key]...)))
 	if len(known) > 0 {
 		candidates := make([]TargetCandidate, 0, len(known))
 		for _, id := range known {
@@ -473,7 +492,7 @@ func (s *TargetGovernanceService) SearchSecurities(ctx context.Context, query st
 	var models []db_model.SecurityMaster
 	like := "%" + query + "%"
 	err := s.db.WithContext(ctx).
-		Where("is_active = ? AND list_status = ? AND asset_type IN ?", true, "L", []string{"STOCK", "ETF", "SECTOR"}).
+		Where("is_active = ? AND list_status = ? AND asset_type IN ?", true, "L", governanceAssetTypes).
 		Where("name LIKE ? OR ts_code LIKE ? OR symbol = ?", like, strings.ToUpper(query)+"%", query).
 		Order("asset_type ASC, ts_code ASC").
 		Limit(20).
@@ -613,7 +632,7 @@ func (s *TargetGovernanceService) applyDecision(ctx context.Context, tx *gorm.DB
 		decision.Decision = TargetDecisionSupplemented
 	case TargetDecisionAlias:
 		security, err := dal.SecurityMasters.QueryByID(ctx, tx, item.SecurityMasterID)
-		if errors.Is(err, dal.ErrNotFound) || (err == nil && (!security.IsActive || (security.AssetType != "STOCK" && security.AssetType != "ETF" && security.AssetType != "SECTOR"))) {
+		if errors.Is(err, dal.ErrNotFound) || (err == nil && (!security.IsActive || !containsString(governanceAssetTypes, security.AssetType))) {
 			return "标的不存在或不可追踪", nil, nil
 		}
 		if err != nil {

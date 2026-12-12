@@ -168,7 +168,8 @@ func (p *benchmarkPricer) price(window benchmarkWindow) (*float64, *float64) {
 }
 
 // repriceMetricRows replaces the stored benchmark comparison of every row with
-// the chosen benchmark when it is not the configured default.
+// the chosen benchmark when it is not the configured default. HK rows keep
+// their HK benchmark: the A-share options trade on another calendar.
 func (s *Service) repriceMetricRows(ctx context.Context, filter Filter, rows []metricRow) error {
 	tsCode, reprice, err := s.benchmarkChoice(filter)
 	if err != nil || !reprice {
@@ -176,6 +177,9 @@ func (s *Service) repriceMetricRows(ctx context.Context, filter Filter, rows []m
 	}
 	windows := make([]benchmarkWindow, len(rows))
 	for index, row := range rows {
+		if isHKTSCode(row.TSCode) {
+			continue
+		}
 		windows[index] = benchmarkWindow{status: row.Status, direction: row.Direction, windowDays: row.WindowDays, entryDate: row.EntryDate, exitDate: row.ExitDate, directionReturn: row.DirectionReturnRatio}
 	}
 	pricer, err := newBenchmarkPricer(ctx, s.db, configuredQuoteSource(s.runtime), tsCode, windows)
@@ -183,6 +187,9 @@ func (s *Service) repriceMetricRows(ctx context.Context, filter Filter, rows []m
 		return err
 	}
 	for index := range rows {
+		if isHKTSCode(rows[index].TSCode) {
+			continue
+		}
 		rows[index].BenchmarkReturnRatio, rows[index].ExcessReturnRatio = pricer.price(windows[index])
 	}
 	return nil
@@ -196,6 +203,9 @@ func (s *Service) repricePerformanceItems(ctx context.Context, filter Filter, it
 	}
 	windows := make([]benchmarkWindow, len(items))
 	for index, item := range items {
+		if isHKTSCode(item.TSCode) {
+			continue
+		}
 		windows[index] = benchmarkWindow{status: item.Status, direction: item.Direction, windowDays: item.WindowDays, entryDate: item.EntryDate, exitDate: item.ExitDate, directionReturn: item.DirectionReturnRatio}
 	}
 	pricer, err := newBenchmarkPricer(ctx, s.db, configuredQuoteSource(s.runtime), tsCode, windows)
@@ -203,6 +213,9 @@ func (s *Service) repricePerformanceItems(ctx context.Context, filter Filter, it
 		return err
 	}
 	for index := range items {
+		if isHKTSCode(items[index].TSCode) {
+			continue
+		}
 		items[index].BenchmarkReturnRatio, items[index].ExcessReturnRatio = pricer.price(windows[index])
 	}
 	return nil

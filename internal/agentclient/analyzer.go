@@ -197,6 +197,8 @@ func mapAgentAssetType(value string) (domain.AssetType, error) {
 		return domain.AssetTypeETF, nil
 	case "SECTOR":
 		return domain.AssetTypeSector, nil
+	case "HK_STOCK":
+		return domain.AssetTypeHKStock, nil
 	default:
 		return "", fmt.Errorf("unsupported agent asset_type %q", value)
 	}
@@ -212,6 +214,8 @@ func mapAgentMarket(value string) (domain.Market, error) {
 		return domain.MarketBJ, nil
 	case "DC":
 		return domain.MarketDC, nil
+	case "HK":
+		return domain.MarketHK, nil
 	default:
 		return "", fmt.Errorf("unsupported agent market %q", value)
 	}

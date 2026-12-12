@@ -30,7 +30,7 @@ Output shape:
 
 var (
 	jsonFenceRe = regexp.MustCompile("(?s)^```(?:json)?\\s*(.*?)\\s*```$")
-	tsCodeRe    = regexp.MustCompile(`^(?:\d{6}\.(?:SH|SZ|BJ)|BK\d{4}\.DC)$`)
+	tsCodeRe    = regexp.MustCompile(`^(?:\d{6}\.(?:SH|SZ|BJ)|BK\d{4}\.DC|\d{5}\.HK)$`)
 	symbolRe    = regexp.MustCompile(`^\d{6}$`)
 )
 
@@ -477,6 +477,9 @@ func inferAssetType(symbol string) domain.AssetType {
 	if strings.HasPrefix(symbol, "BK") && strings.HasSuffix(symbol, ".DC") {
 		return domain.AssetTypeSector
 	}
+	if strings.HasSuffix(symbol, ".HK") {
+		return domain.AssetTypeHKStock
+	}
 	if strings.HasPrefix(symbol, "159") || strings.HasPrefix(symbol, "510") || strings.HasPrefix(symbol, "512") || strings.HasPrefix(symbol, "513") {
 		return domain.AssetTypeETF
 	}
@@ -486,6 +489,9 @@ func inferAssetType(symbol string) domain.AssetType {
 func inferMarket(symbol string) domain.Market {
 	if strings.HasSuffix(symbol, ".DC") {
 		return domain.MarketDC
+	}
+	if strings.HasSuffix(symbol, ".HK") {
+		return domain.MarketHK
 	}
 	if strings.HasSuffix(symbol, ".SH") {
 		return domain.MarketSH

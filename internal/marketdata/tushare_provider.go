@@ -28,6 +28,17 @@ type SecurityMasterProvider interface {
 	FetchStockBasic(ctx context.Context, token string, listStatus string, fields []string) ([]ProviderRow, error)
 	FetchETFBasic(ctx context.Context, token string, listStatus string, fields []string) ([]ProviderRow, error)
 	FetchDCIndex(ctx context.Context, token string, tradeDate time.Time, fields []string) ([]ProviderRow, error)
+	FetchHKBasic(ctx context.Context, token string, listStatus string, fields []string) ([]ProviderRow, error)
+}
+
+// HKQuoteProvider reads Hong Kong daily bars and the global index bars that
+// serve as the HK benchmark and session calendar.
+type HKQuoteProvider interface {
+	// FetchHKDailyByDate returns one session of the whole HK market.
+	FetchHKDailyByDate(ctx context.Context, token string, tradeDate time.Time, fields []string) ([]ProviderRow, error)
+	// FetchHKDailyRange returns one stock's sessions from start to end.
+	FetchHKDailyRange(ctx context.Context, token string, tsCode string, start time.Time, end time.Time, fields []string) ([]ProviderRow, error)
+	FetchIndexGlobal(ctx context.Context, token string, tsCode string, start time.Time, end time.Time, fields []string) ([]ProviderRow, error)
 }
 
 type TushareProvider struct {
@@ -77,6 +88,34 @@ func (p *TushareProvider) FetchETFBasic(ctx context.Context, token string, listS
 func (p *TushareProvider) FetchDCIndex(ctx context.Context, token string, tradeDate time.Time, fields []string) ([]ProviderRow, error) {
 	return p.queryGeneric(ctx, "dc_index", strings.TrimSpace(token), map[string]string{
 		"trade_date": tradeDate.Format("20060102"),
+	}, fields)
+}
+
+func (p *TushareProvider) FetchHKBasic(ctx context.Context, token string, listStatus string, fields []string) ([]ProviderRow, error) {
+	return p.queryGeneric(ctx, "hk_basic", strings.TrimSpace(token), map[string]string{
+		"list_status": strings.ToUpper(strings.TrimSpace(listStatus)),
+	}, fields)
+}
+
+func (p *TushareProvider) FetchHKDailyByDate(ctx context.Context, token string, tradeDate time.Time, fields []string) ([]ProviderRow, error) {
+	return p.queryGeneric(ctx, "hk_daily", strings.TrimSpace(token), map[string]string{
+		"trade_date": tradeDate.Format("20060102"),
+	}, fields)
+}
+
+func (p *TushareProvider) FetchHKDailyRange(ctx context.Context, token string, tsCode string, start time.Time, end time.Time, fields []string) ([]ProviderRow, error) {
+	return p.queryGeneric(ctx, "hk_daily", strings.TrimSpace(token), map[string]string{
+		"ts_code":    strings.ToUpper(strings.TrimSpace(tsCode)),
+		"start_date": start.Format("20060102"),
+		"end_date":   end.Format("20060102"),
+	}, fields)
+}
+
+func (p *TushareProvider) FetchIndexGlobal(ctx context.Context, token string, tsCode string, start time.Time, end time.Time, fields []string) ([]ProviderRow, error) {
+	return p.queryGeneric(ctx, "index_global", strings.TrimSpace(token), map[string]string{
+		"ts_code":    strings.ToUpper(strings.TrimSpace(tsCode)),
+		"start_date": start.Format("20060102"),
+		"end_date":   end.Format("20060102"),
 	}, fields)
 }
 

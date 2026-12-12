@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	agentTSCodeRe    = regexp.MustCompile(`^(?:\d{6}\.(?:SH|SZ|BJ)|BK\d{4}\.DC)$`)
+	agentTSCodeRe    = regexp.MustCompile(`^(?:\d{6}\.(?:SH|SZ|BJ)|BK\d{4}\.DC|\d{5}\.HK)$`)
 	agentSkillHashRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
@@ -96,7 +96,7 @@ func validateCandidatePlanInput(input AgentCandidatePlanInput) error {
 	}
 	security := input.Security
 	if !agentTSCodeRe.MatchString(strings.ToUpper(strings.TrimSpace(security.TSCode))) {
-		return fmt.Errorf("security.ts_code must be a valid security or BK sector ts_code")
+		return fmt.Errorf("security.ts_code must be a valid A-share, BK sector or HK ts_code")
 	}
 	if strings.TrimSpace(security.Symbol) == "" {
 		return fmt.Errorf("security.symbol is required")
@@ -105,14 +105,14 @@ func validateCandidatePlanInput(input AgentCandidatePlanInput) error {
 		return fmt.Errorf("security.name is required")
 	}
 	switch strings.ToUpper(strings.TrimSpace(security.AssetType)) {
-	case "STOCK", "ETF", "SECTOR":
+	case "STOCK", "ETF", "SECTOR", "HK_STOCK":
 	default:
-		return fmt.Errorf("security.asset_type must be STOCK, ETF, or SECTOR")
+		return fmt.Errorf("security.asset_type must be STOCK, ETF, SECTOR, or HK_STOCK")
 	}
 	switch strings.ToUpper(strings.TrimSpace(security.Market)) {
-	case "SH", "SZ", "BJ", "DC":
+	case "SH", "SZ", "BJ", "DC", "HK":
 	default:
-		return fmt.Errorf("security.market must be SH, SZ, BJ, or DC")
+		return fmt.Errorf("security.market must be SH, SZ, BJ, DC, or HK")
 	}
 	return nil
 }

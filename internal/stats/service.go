@@ -462,6 +462,11 @@ func (s *Service) PriceSeries(ctx context.Context, eventID int64, daysBefore int
 	if cfg := s.runtime.Config(); cfg != nil && cfg.Evaluation.RecommendationPerformance.QuoteSource != "" {
 		quoteSource = cfg.Evaluation.RecommendationPerformance.QuoteSource
 	}
+	if isHKTSCode(tsCode) {
+		if hkSource, ok := configuredHKQuoteSource(s.runtime); ok {
+			quoteSource = hkSource
+		}
+	}
 	quotes, err := dal.StockDailyQuotes.QueryByTSCodeRange(ctx, s.db, tsCode, quoteSource, time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC), time.Time{})
 	if err != nil {
 		return nil, err
@@ -828,6 +833,8 @@ func normalizeAssetTypeFilter(value string) string {
 		return "ETF"
 	case "SECTOR":
 		return "SECTOR"
+	case "HK_STOCK", "HK":
+		return "HK_STOCK"
 	default:
 		return strings.ToUpper(strings.TrimSpace(value))
 	}
@@ -1086,6 +1093,23 @@ func configuredQuoteSource(runtime *config.Runtime) string {
 		}
 	}
 	return "TUSHARE"
+}
+
+// configuredHKQuoteSource is the source HK bars are stored under, when HK
+// tracking is on. HK metrics still carry configuredQuoteSource.
+func configuredHKQuoteSource(runtime *config.Runtime) (string, bool) {
+	if runtime == nil {
+		return "", false
+	}
+	cfg := runtime.Config()
+	if cfg == nil || !cfg.MarketData.Enabled || !cfg.MarketData.HK.Enabled {
+		return "", false
+	}
+	return strings.ToUpper(strings.TrimSpace(cfg.MarketData.HK.QuoteSource)), true
+}
+
+func isHKTSCode(tsCode string) bool {
+	return strings.HasSuffix(strings.ToUpper(strings.TrimSpace(tsCode)), ".HK")
 }
 
 func mergeRecommendationLedgerMetrics(items []RecommendationLedgerItem, metrics []recommendationLedgerMetricRow, windows []int) {
