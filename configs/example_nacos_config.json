@@ -285,6 +285,7 @@
       "min_quote_coverage_ratio": 1,
       "calc_version": "rec-performance-v4-adjusted",
       "benchmark_ts_code": "510300.SH",
+      "benchmark_options": ["510500.SH", "512100.SH", "563300.SH", "159915.SZ", "588000.SH", "510050.SH"],
       "async_worker": {
         "enabled": false,
         "poll_interval_ms": 1000,

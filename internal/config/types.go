@@ -291,9 +291,13 @@ type RecommendationPerformanceConfig struct {
 	CalcVersion           string  `json:"calc_version"`
 	// BenchmarkTSCode prices every window for the excess return; empty
 	// disables benchmark comparison.
-	BenchmarkTSCode string                  `json:"benchmark_ts_code"`
-	AsyncWorker     EvaluationWorkerConfig  `json:"async_worker"`
-	Ranking         EvaluationRankingConfig `json:"ranking"`
+	BenchmarkTSCode string `json:"benchmark_ts_code"`
+	// BenchmarkOptions are extra benchmarks the console may switch to. Stored
+	// excess returns stay against BenchmarkTSCode; statistics reprice the same
+	// windows on a chosen option at query time.
+	BenchmarkOptions []string                `json:"benchmark_options"`
+	AsyncWorker      EvaluationWorkerConfig  `json:"async_worker"`
+	Ranking          EvaluationRankingConfig `json:"ranking"`
 }
 
 type EvaluationWorkerConfig struct {
@@ -312,10 +316,12 @@ type EvaluationRankingConfig struct {
 
 // RankingSorts lists the supported blogger ranking sort keys. The *_lower keys
 // sort by the lower bound of the 95% Wilson interval so a handful of lucky
-// samples cannot outrank a long record.
+// samples cannot outrank a long record; the *_shrunk keys sort by empirical
+// Bayes estimates that pull small records toward the overall level.
 var RankingSorts = []string{
 	"win_rate", "win_rate_lower", "article_win_rate", "article_win_rate_lower", "avg_return",
 	"excess_return", "beat_rate", "beat_rate_lower", "sample_count", "performance_score",
+	"win_rate_shrunk", "excess_return_shrunk",
 }
 
 func IsRankingSort(value string) bool {

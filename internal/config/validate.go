@@ -557,6 +557,16 @@ func validateRecommendationPerformance(cfg RecommendationPerformanceConfig, requ
 	if cfg.BenchmarkTSCode != "" {
 		require(tsCodePattern.MatchString(cfg.BenchmarkTSCode), "evaluation.recommendation_performance.benchmark_ts_code must be an upper-case ts_code such as 510300.SH")
 	}
+	if len(cfg.BenchmarkOptions) > 0 {
+		require(cfg.BenchmarkTSCode != "", "evaluation.recommendation_performance.benchmark_options needs benchmark_ts_code")
+	}
+	seenBenchmarks := map[string]struct{}{cfg.BenchmarkTSCode: {}}
+	for _, option := range cfg.BenchmarkOptions {
+		require(tsCodePattern.MatchString(option), "evaluation.recommendation_performance.benchmark_options must contain upper-case ts_codes such as 510500.SH")
+		_, duplicated := seenBenchmarks[option]
+		require(!duplicated, "evaluation.recommendation_performance.benchmark_options must not repeat benchmark_ts_code or each other")
+		seenBenchmarks[option] = struct{}{}
+	}
 	if cfg.AsyncWorker.Enabled {
 		require(cfg.AsyncWorker.PollIntervalMS > 0, "evaluation.recommendation_performance.async_worker.poll_interval_ms must be positive when enabled")
 		require(cfg.AsyncWorker.ClaimTimeoutMS > 0, "evaluation.recommendation_performance.async_worker.claim_timeout_ms must be positive when enabled")

@@ -23,8 +23,14 @@ type Filter struct {
 	// articles; blogger rankings only.
 	MinArticleCount int
 	Sort            string
-	Limit           int
-	Offset          int
+	// Benchmark reprices excess returns on one of the configured benchmark
+	// options; empty means the configured default stored with the metrics.
+	Benchmark string
+	// Source keeps recommendations whose source document came from one
+	// ingestion source (see metricSources); empty keeps all.
+	Source string
+	Limit  int
+	Offset int
 }
 
 type DocumentReportListFilter struct {
@@ -278,6 +284,11 @@ type BloggerRankingItem struct {
 	AvgMaxDrawdownRatio        float64 `json:"avg_max_drawdown_ratio"`
 	PerformanceScore           float64 `json:"performance_score"`
 	BenchmarkStats
+	// WinRateShrunk and AvgExcessReturnShrunk are empirical Bayes estimates
+	// pulled toward the overall level of the filtered bloggers (see
+	// BloggerRankingResponse.Shrinkage); the excess one is nil without samples.
+	WinRateShrunk         float64  `json:"win_rate_shrunk"`
+	AvgExcessReturnShrunk *float64 `json:"avg_excess_return_shrunk"`
 }
 
 type BloggerRankingResponse struct {
@@ -285,7 +296,20 @@ type BloggerRankingResponse struct {
 	DateFrom   string               `json:"date_from,omitempty"`
 	DateTo     string               `json:"date_to,omitempty"`
 	Overview   Overview             `json:"overview"`
+	Shrinkage  ShrinkageSummary     `json:"shrinkage"`
 	Items      []BloggerRankingItem `json:"items"`
+}
+
+// ShrinkageSummary describes the priors behind the shrunk estimates. A
+// blogger's own record gets half the weight at the *HalfWeightSamples count;
+// nil fields mean too few bloggers to estimate.
+type ShrinkageSummary struct {
+	WinRatePriorMean         *float64 `json:"win_rate_prior_mean"`
+	WinRateHalfWeightSamples *float64 `json:"win_rate_half_weight_samples"`
+	ExcessPriorMean          *float64 `json:"excess_prior_mean"`
+	ExcessBetweenSD          *float64 `json:"excess_between_sd"`
+	ExcessWithinSD           *float64 `json:"excess_within_sd"`
+	ExcessHalfWeightSamples  *float64 `json:"excess_half_weight_samples"`
 }
 
 type WindowSummary struct {
@@ -514,28 +538,35 @@ type PerformanceMeta struct {
 	Sorts                 []string `json:"sorts"`
 	BenchmarkTSCode       string   `json:"benchmark_ts_code"`
 	BenchmarkName         string   `json:"benchmark_name"`
-	QuoteSource           string   `json:"quote_source"`
-	CalcVersion           string   `json:"calc_version"`
+	// Benchmarks lists the default benchmark first, then the switchable options.
+	Benchmarks  []BenchmarkOption `json:"benchmarks"`
+	Sources     []SourceOption    `json:"sources"`
+	QuoteSource string            `json:"quote_source"`
+	CalcVersion string            `json:"calc_version"`
 }
 
-// RankingPersistencePeriod summarizes one blogger in one half of the test.
-type RankingPersistencePeriod struct {
-	EvaluatedCount       int      `json:"evaluated_count"`
-	WinRate              float64  `json:"win_rate"`
-	ExcessSampleCount    int      `json:"excess_sample_count"`
-	AvgExcessReturnRatio *float64 `json:"avg_excess_return_ratio"`
+type BenchmarkOption struct {
+	TSCode  string `json:"ts_code"`
+	Name    string `json:"name"`
+	Default bool   `json:"default"`
 }
 
-type RankingPersistenceBlogger struct {
-	BloggerID   int64                    `json:"blogger_id"`
-	BloggerName string                   `json:"blogger_name"`
-	Institution string                   `json:"institution"`
-	Before      RankingPersistencePeriod `json:"before"`
-	After       RankingPersistencePeriod `json:"after"`
+type SourceOption struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
 }
 
-// RankingPersistenceMetric asks whether ranking bloggers by Metric before
-// the split date predicts the same metric after it.
+// RankingPersistenceParams sets the rolling predictive test in market trading
+// days: rank on outcomes that closed during RankDays sessions, test on
+// recommendations entering in the next TestDays sessions, move by StepDays.
+type RankingPersistenceParams struct {
+	RankDays int
+	TestDays int
+	StepDays int
+}
+
+// RankingPersistenceMetric asks, within one fold, whether ranking bloggers by
+// Metric over the ranking period predicts their results in the test period.
 type RankingPersistenceMetric struct {
 	Metric          string   `json:"metric"`
 	BloggerCount    int      `json:"blogger_count"`
@@ -544,14 +575,49 @@ type RankingPersistenceMetric struct {
 	SignificanceThreshold *float64 `json:"significance_threshold"`
 	TopThirdAfter         *float64 `json:"top_third_after"`
 	BottomThirdAfter      *float64 `json:"bottom_third_after"`
+	// AllAfter is the test-period mean over every qualifying blogger.
+	AllAfter *float64 `json:"all_after"`
+}
+
+// RankingPersistenceFold is one ranking period followed by its test period.
+// Ranking uses outcomes whose window closed between RankFrom and RankTo, all
+// known before TestFrom; the test uses recommendations entering between
+// TestFrom and TestTo.
+type RankingPersistenceFold struct {
+	RankFrom string                     `json:"rank_from"`
+	RankTo   string                     `json:"rank_to"`
+	TestFrom string                     `json:"test_from"`
+	TestTo   string                     `json:"test_to"`
+	Metrics  []RankingPersistenceMetric `json:"metrics"`
+}
+
+// RankingPersistenceSummary pools one metric over every fold that had enough
+// bloggers. CorrelationT and SpreadT are one-sample t statistics across folds,
+// compared with TThreshold; overlapping ranking periods make them optimistic.
+type RankingPersistenceSummary struct {
+	Metric               string   `json:"metric"`
+	FoldCount            int      `json:"fold_count"`
+	MeanBloggerCount     float64  `json:"mean_blogger_count"`
+	MeanCorrelation      *float64 `json:"mean_correlation"`
+	CorrelationT         *float64 `json:"correlation_t"`
+	TThreshold           *float64 `json:"t_threshold"`
+	PositiveShare        *float64 `json:"positive_share"`
+	SignificantPositive  int      `json:"significant_positive"`
+	SignificantNegative  int      `json:"significant_negative"`
+	MeanTopThirdAfter    *float64 `json:"mean_top_third_after"`
+	MeanBottomThirdAfter *float64 `json:"mean_bottom_third_after"`
+	MeanAllAfter         *float64 `json:"mean_all_after"`
+	SpreadT              *float64 `json:"spread_t"`
 }
 
 type RankingPersistenceResponse struct {
-	WindowDays     int                         `json:"window_days"`
-	SplitDate      string                      `json:"split_date"`
-	BeforeFrom     string                      `json:"before_from"`
-	AfterTo        string                      `json:"after_to"`
-	MinSampleCount int                         `json:"min_sample_count"`
-	Metrics        []RankingPersistenceMetric  `json:"metrics"`
-	Bloggers       []RankingPersistenceBlogger `json:"bloggers"`
+	WindowDays      int                         `json:"window_days"`
+	RankDays        int                         `json:"rank_days"`
+	TestDays        int                         `json:"test_days"`
+	StepDays        int                         `json:"step_days"`
+	MinSampleCount  int                         `json:"min_sample_count"`
+	Source          string                      `json:"source"`
+	BenchmarkTSCode string                      `json:"benchmark_ts_code"`
+	Summaries       []RankingPersistenceSummary `json:"summaries"`
+	Folds           []RankingPersistenceFold    `json:"folds"`
 }

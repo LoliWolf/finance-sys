@@ -22,11 +22,7 @@ func (s *Server) handleBloggerRankings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response, err := s.performanceStats().BloggerRankings(r.Context(), filter)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeStatsResponse(w, response, err)
 }
 
 func (s *Server) handlePerformanceMeta(w http.ResponseWriter, r *http.Request) {
@@ -34,24 +30,35 @@ func (s *Server) handlePerformanceMeta(w http.ResponseWriter, r *http.Request) {
 	writeStatsResponse(w, response, err)
 }
 
-// handleRankingPersistence takes the ranking filters plus an optional
-// split_date (YYYY-MM-DD) dividing the earlier and later halves.
+// handleRankingPersistence takes the ranking filters plus the rolling test
+// periods rank_days, test_days and step_days in market trading days;
+// min_sample_count applies to each period and defaults to 3.
 func (s *Server) handleRankingPersistence(w http.ResponseWriter, r *http.Request) {
 	filter, err := parsePerformanceFilter(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	var splitDate *time.Time
-	if raw := strings.TrimSpace(r.URL.Query().Get("split_date")); raw != "" {
-		value, parseErr := time.Parse(time.DateOnly, raw)
-		if parseErr != nil {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid split_date %q, expected YYYY-MM-DD", raw))
+	if filter.MinSampleCount, err = queryInt(r, "min_sample_count", stats.DefaultPersistenceMinSamples); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	var params stats.RankingPersistenceParams
+	for _, field := range []struct {
+		name     string
+		fallback int
+		target   *int
+	}{
+		{"rank_days", stats.DefaultPersistenceRankDays, &params.RankDays},
+		{"test_days", stats.DefaultPersistenceTestDays, &params.TestDays},
+		{"step_days", stats.DefaultPersistenceStepDays, &params.StepDays},
+	} {
+		if *field.target, err = queryInt(r, field.name, field.fallback); err != nil {
+			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		splitDate = &value
 	}
-	response, err := s.performanceStats().RankingPersistence(r.Context(), filter, splitDate)
+	response, err := s.performanceStats().RankingPersistence(r.Context(), filter, params)
 	writeStatsResponse(w, response, err)
 }
 
@@ -181,6 +188,8 @@ func parsePerformanceFilter(r *http.Request) (stats.Filter, error) {
 		TSCode:      strings.TrimSpace(values.Get("ts_code")),
 		Symbol:      strings.TrimSpace(values.Get("symbol")),
 		Sort:        strings.TrimSpace(values.Get("sort")),
+		Benchmark:   strings.ToUpper(strings.TrimSpace(values.Get("benchmark"))),
+		Source:      strings.ToLower(strings.TrimSpace(values.Get("source"))),
 	}
 	var err error
 	if filter.WindowDays, err = queryInt(r, "window_days", 0); err != nil {
@@ -227,6 +236,9 @@ func parsePerformanceFilter(r *http.Request) (stats.Filter, error) {
 	if filter.Sort != "" && !config.IsRankingSort(filter.Sort) {
 		return filter, fmt.Errorf("invalid sort %q", filter.Sort)
 	}
+	if err := stats.ValidateSource(filter.Source); err != nil {
+		return filter, err
+	}
 	return filter, nil
 }
 
@@ -254,6 +266,10 @@ func stringInSet(value string, candidates ...string) bool {
 func writeStatsResponse(w http.ResponseWriter, payload any, err error) {
 	if errors.Is(err, dal.ErrNotFound) {
 		writeError(w, http.StatusNotFound, err)
+		return
+	}
+	if errors.Is(err, stats.ErrInvalidFilter) {
+		writeError(w, http.StatusBadRequest, err)
 		return
 	}
 	if err != nil {

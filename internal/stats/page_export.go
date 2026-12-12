@@ -80,15 +80,16 @@ func (s *Service) PageExport(ctx context.Context, request PageExportRequest) (*P
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		reader := NewService(tx, frozen)
 		filter := reader.normalizeFilter(request.Filter)
-		result := &PageExportReport{Kind: request.Kind, GeneratedAt: time.Now().UTC(), MaxItems: MaxPageExportItems,
-			QuoteSource: configuredQuoteSource(frozen), CalcVersion: configuredCalcVersion(frozen), Filters: recommendationExportFilters(filter)}
-		if cfg := frozen.Config(); cfg != nil {
-			result.BenchmarkTSCode = cfg.Evaluation.RecommendationPerformance.BenchmarkTSCode
+		benchmark, _, err := reader.benchmarkChoice(filter)
+		if err != nil {
+			return err
 		}
+		result := &PageExportReport{Kind: request.Kind, GeneratedAt: time.Now().UTC(), MaxItems: MaxPageExportItems,
+			QuoteSource: configuredQuoteSource(frozen), CalcVersion: configuredCalcVersion(frozen), Filters: recommendationExportFilters(filter),
+			BenchmarkTSCode: benchmark}
 		result.Filters["window_days"] = fmt.Sprint(filter.WindowDays)
 		result.Filters["min_sample_count"] = fmt.Sprint(filter.MinSampleCount)
 		result.Filters["sort"] = filter.Sort
-		var err error
 		switch request.Kind {
 		case "dashboard":
 			result.Dashboard, err = reader.bloggerRankings(ctx, request.Filter, MaxPageExportItems)

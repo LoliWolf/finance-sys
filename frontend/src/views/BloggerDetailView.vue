@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, BarChart2, CalendarRange, FileText, Layers3, RefreshCw } from 'lucide-vue-next'
 import { api } from '../api/client'
-import { benchmarkLabel, loadPerformanceMeta } from '../api/performanceMeta'
+import { loadPerformanceMeta, useBenchmarkChoice } from '../api/performanceMeta'
 import type { BloggerSummaryResponse, BloggerTimeseriesResponse, PerformanceMeta, RecommendationPerformanceList } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
 import MetricCard from '../components/MetricCard.vue'
@@ -24,10 +24,10 @@ const recommendations = ref<RecommendationPerformanceList | null>(null)
 const meta = ref<PerformanceMeta | null>(null)
 const windowDays = ref(30)
 const windowOptions = computed(() => meta.value?.windows || [])
-const benchmarkName = computed(() => benchmarkLabel(meta.value))
+const { benchmark, options: benchmarkOptions, label: benchmarkName } = useBenchmarkChoice(meta)
 const dateFrom = ref('')
 const dateTo = ref('')
-const reportQuery = computed(() => ({ blogger_id: bloggerID.value, date_from: dateFrom.value, date_to: dateTo.value, window_days: windowDays.value }))
+const reportQuery = computed(() => ({ blogger_id: bloggerID.value, date_from: dateFrom.value, date_to: dateTo.value, window_days: windowDays.value, benchmark: benchmark.value }))
 const { applied: reportFilters, dirty: reportDirty, accept: acceptReportFilters } = useReportScope(reportQuery)
 let loadVersion = 0
 
@@ -48,7 +48,7 @@ async function load() {
   const reportFilter = { ...reportQuery.value }
   loading.value = true
   error.value = ''
-  const query = { date_from: reportFilter.date_from, date_to: reportFilter.date_to }
+  const query = { date_from: reportFilter.date_from, date_to: reportFilter.date_to, benchmark: reportFilter.benchmark }
   try {
     const [summaryData, timeseriesData, recommendationData] = await Promise.all([
       api.bloggerSummary(reportFilter.blogger_id, query),
@@ -129,7 +129,8 @@ onMounted(initialize)
         <div class="field"><label>观察窗口</label><div class="segmented"><button v-for="value in windowOptions" :key="value" type="button" :class="{ active: windowDays === value }" @click="windowDays = value">{{ value }} 日</button></div></div>
         <div class="field"><label>推荐开始</label><input v-model="dateFrom" type="date" /></div>
         <div class="field"><label>推荐结束</label><input v-model="dateTo" type="date" /></div>
-        <button class="button" type="button" @click="load"><RefreshCw :size="15" />应用日期</button>
+        <div v-if="benchmarkOptions.length > 1" class="field"><label>超额基准</label><select v-model="benchmark"><option v-for="item in benchmarkOptions" :key="item.ts_code" :value="item.default ? '' : item.ts_code">{{ item.name || item.ts_code }}{{ item.default ? '（默认）' : '' }}</option></select></div>
+        <button class="button" type="button" @click="load"><RefreshCw :size="15" />应用筛选</button>
       </section>
 
       <section class="metric-grid" style="--metric-columns: 4">

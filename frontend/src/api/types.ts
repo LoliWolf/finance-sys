@@ -61,6 +61,20 @@ export interface BloggerRankingItem extends ArticleWinStats, BenchmarkStats, Win
   avg_max_adverse_return_ratio: number
   avg_max_drawdown_ratio: number
   performance_score: number
+  // Empirical Bayes estimates pulled toward the overall level; see BloggerRankingResponse.shrinkage.
+  win_rate_shrunk: number
+  avg_excess_return_shrunk: number | null
+}
+
+// Priors behind the shrunk estimates; *_half_weight_samples is the sample count at
+// which a blogger's own record gets half the weight. Null means too few bloggers.
+export interface ShrinkageSummary {
+  win_rate_prior_mean: number | null
+  win_rate_half_weight_samples: number | null
+  excess_prior_mean: number | null
+  excess_between_sd: number | null
+  excess_within_sd: number | null
+  excess_half_weight_samples: number | null
 }
 
 export interface BloggerRankingResponse {
@@ -68,6 +82,7 @@ export interface BloggerRankingResponse {
   date_from?: string
   date_to?: string
   overview: Overview
+  shrinkage: ShrinkageSummary
   items: BloggerRankingItem[]
 }
 
@@ -354,34 +369,72 @@ export interface PerformanceMeta {
   sorts: string[]
   benchmark_ts_code: string
   benchmark_name: string
+  // The default benchmark first, then the switchable options.
+  benchmarks: BenchmarkOption[]
+  sources: SourceOption[]
   quote_source: string
   calc_version: string
 }
 
-export interface RankingPersistencePeriod {
-  evaluated_count: number
-  win_rate: number
-  excess_sample_count: number
-  avg_excess_return_ratio: number | null
+export interface BenchmarkOption {
+  ts_code: string
+  name: string
+  default: boolean
 }
 
+export interface SourceOption {
+  key: string
+  label: string
+}
+
+export type RankingPersistenceMetricName = 'win_rate' | 'win_rate_shrunk' | 'excess_return' | 'excess_return_shrunk'
+
 export interface RankingPersistenceMetric {
-  metric: 'win_rate' | 'excess_return'
+  metric: RankingPersistenceMetricName
   blogger_count: number
   rank_correlation: number | null
   significance_threshold: number | null
   top_third_after: number | null
   bottom_third_after: number | null
+  all_after: number | null
+}
+
+// One ranking period (outcomes closed between rank_from and rank_to) and the
+// test period after it (recommendations entering between test_from and test_to).
+export interface RankingPersistenceFold {
+  rank_from: string
+  rank_to: string
+  test_from: string
+  test_to: string
+  metrics: RankingPersistenceMetric[]
+}
+
+export interface RankingPersistenceSummary {
+  metric: RankingPersistenceMetricName
+  fold_count: number
+  mean_blogger_count: number
+  mean_correlation: number | null
+  correlation_t: number | null
+  t_threshold: number | null
+  positive_share: number | null
+  significant_positive: number
+  significant_negative: number
+  mean_top_third_after: number | null
+  mean_bottom_third_after: number | null
+  mean_all_after: number | null
+  spread_t: number | null
 }
 
 export interface RankingPersistenceResponse {
   window_days: number
-  split_date: string
-  before_from: string
-  after_to: string
+  rank_days: number
+  test_days: number
+  step_days: number
   min_sample_count: number
-  metrics: RankingPersistenceMetric[]
-  bloggers: Array<{ blogger_id: number; blogger_name: string; institution: string; before: RankingPersistencePeriod; after: RankingPersistencePeriod }>
+  source: string
+  benchmark_ts_code: string
+  summaries: RankingPersistenceSummary[]
+  folds: RankingPersistenceFold[]
 }
 
 export interface EvaluationRun {

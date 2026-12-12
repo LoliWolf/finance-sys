@@ -47,6 +47,8 @@ type metricRow struct {
 	WinFlag                 *bool
 	ExcessReturnRatio       *float64
 	BenchmarkReturnRatio    *float64
+	EntryDate               *time.Time
+	ExitDate                *time.Time
 }
 
 type recommendationLedgerMetricRow struct {
@@ -111,6 +113,20 @@ func (s *Service) bloggerRankings(ctx context.Context, filter Filter, exportLimi
 		addMetric(&entry.values, row)
 		addMetric(&overall, row)
 	}
+	// The priors come from every filtered blogger, including those below the
+	// minimum sample count, so the threshold does not move the estimates.
+	bloggerIDs := make([]int64, 0, len(grouped))
+	for bloggerID := range grouped {
+		bloggerIDs = append(bloggerIDs, bloggerID)
+	}
+	// Summing in a fixed order keeps the floating-point estimates repeatable.
+	sort.Slice(bloggerIDs, func(i, j int) bool { return bloggerIDs[i] < bloggerIDs[j] })
+	groups := make([]shrinkageGroup, 0, len(grouped))
+	for _, bloggerID := range bloggerIDs {
+		values := grouped[bloggerID].values
+		groups = append(groups, shrinkageGroup{wins: values.winCount, evaluated: values.evaluatedCount, excess: values.excess})
+	}
+	prior := estimateShrinkage(groups)
 	items := make([]BloggerRankingItem, 0, len(grouped))
 	for bloggerID, entry := range grouped {
 		if entry.values.evaluatedCount < filter.MinSampleCount {
@@ -120,6 +136,8 @@ func (s *Service) bloggerRankings(ctx context.Context, filter Filter, exportLimi
 		if item.EvaluatedArticleCount < filter.MinArticleCount {
 			continue
 		}
+		item.WinRateShrunk = prior.shrunkWinRate(entry.values.winCount, entry.values.evaluatedCount)
+		item.AvgExcessReturnShrunk = prior.shrunkExcess(entry.values.excess)
 		items = append(items, item)
 	}
 	sortBloggerRankings(items, filter.Sort)
@@ -158,7 +176,8 @@ func (s *Service) bloggerRankings(ctx context.Context, filter Filter, exportLimi
 			AverageReturnRatio:        average(overall.returns),
 			BenchmarkStats:            benchmarkStats(overall),
 		},
-		Items: items,
+		Shrinkage: prior.summary(),
+		Items:     items,
 	}, nil
 }
 
@@ -281,6 +300,9 @@ func (s *Service) recommendationPerformanceList(ctx context.Context, filter Filt
 		Limit(filter.Limit).
 		Offset(filter.Offset)
 	if err := query.Scan(&items).Error; err != nil {
+		return nil, err
+	}
+	if err := s.repricePerformanceItems(ctx, filter, items); err != nil {
 		return nil, err
 	}
 	return &RecommendationPerformanceList{Total: total, WindowDays: filter.WindowDays, Items: items}, nil
@@ -656,11 +678,14 @@ func (s *Service) metricRows(ctx context.Context, filter Filter) ([]metricRow, e
 			m.security_master_id, m.ts_code, m.symbol, m.security_name, m.asset_type, m.market, m.industry, m.sector_type,
 			m.direction, m.recommend_date, m.window_days, m.status, m.direction_return_ratio,
 			m.max_favorable_return_ratio, m.max_adverse_return_ratio, m.max_drawdown_ratio, m.win_flag,
-			m.excess_return_ratio, m.benchmark_return_ratio`).
+			m.excess_return_ratio, m.benchmark_return_ratio, m.entry_date, m.exit_date`).
 		Joins("JOIN bloggers AS b ON b.id = m.blogger_id").
 		Joins("LEFT JOIN recommendation_events AS re ON re.id = m.recommendation_event_id")
 	tx = applyMetricFilters(tx, filter)
 	if err := tx.Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if err := s.repriceMetricRows(ctx, filter, rows); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -704,6 +729,14 @@ func applyMetricFilters(tx *gorm.DB, filter Filter) *gorm.DB {
 	if filter.Symbol != "" {
 		value := strings.ToUpper(filter.Symbol)
 		tx = tx.Where("m.symbol = ? OR m.ts_code = ?", value, value)
+	}
+	// Callers join recommendation_events as re; validateSource checked the key.
+	if source, ok := metricSourceByKey(filter.Source); ok {
+		if source.manual {
+			tx = tx.Where("NOT EXISTS (SELECT 1 FROM external_document_ingestions AS src WHERE src.document_id = re.source_document_id)")
+		} else {
+			tx = tx.Where("EXISTS (SELECT 1 FROM external_document_ingestions AS src WHERE src.document_id = re.source_document_id AND src.source_type = ?)", int(source.sourceType))
+		}
 	}
 	return tx
 }
@@ -941,6 +974,13 @@ func beatRateSortKey(values BenchmarkStats) float64 {
 	return values.BeatRate
 }
 
+func shrunkExcessSortKey(value *float64) float64 {
+	if value == nil {
+		return math.Inf(-1)
+	}
+	return *value
+}
+
 // The score is intentionally deterministic and transparent: 60% win rate,
 // 30% average directional return normalized to [-10%, +10%], and 10% sample
 // reliability saturated at 20 evaluated recommendations.
@@ -995,6 +1035,14 @@ func sortBloggerRankings(items []BloggerRankingItem, field string) {
 			}
 			if items[i].EvaluatedArticleCount != items[j].EvaluatedArticleCount {
 				return items[i].EvaluatedArticleCount > items[j].EvaluatedArticleCount
+			}
+		case "win_rate_shrunk":
+			if items[i].WinRateShrunk != items[j].WinRateShrunk {
+				return items[i].WinRateShrunk > items[j].WinRateShrunk
+			}
+		case "excess_return_shrunk":
+			if left, right := shrunkExcessSortKey(items[i].AvgExcessReturnShrunk), shrunkExcessSortKey(items[j].AvgExcessReturnShrunk); left != right {
+				return left > right
 			}
 		default:
 			if items[i].WinRate != items[j].WinRate {
