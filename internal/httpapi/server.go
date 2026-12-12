@@ -99,7 +99,7 @@ type performanceStatsService interface {
 	DocumentReports(context.Context, stats.DocumentReportListFilter) (*stats.DocumentReportList, error)
 	DocumentReport(context.Context, int64) (*stats.DocumentReport, error)
 	PerformanceMeta(context.Context) (*stats.PerformanceMeta, error)
-	RankingPersistence(context.Context, stats.Filter, *time.Time) (*stats.RankingPersistenceResponse, error)
+	RankingPersistence(context.Context, stats.Filter, stats.RankingPersistenceParams) (*stats.RankingPersistenceResponse, error)
 }
 
 func NewServer(

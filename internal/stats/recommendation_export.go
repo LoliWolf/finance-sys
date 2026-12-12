@@ -102,7 +102,7 @@ func (s *Service) RecommendationExport(ctx context.Context, filter Filter) (*Rec
 
 func recommendationExportFilters(filter Filter) map[string]string {
 	result := map[string]string{}
-	for key, value := range map[string]string{"blogger_name": filter.BloggerName, "symbol": filter.Symbol, "ts_code": filter.TSCode, "market": filter.Market, "asset_type": filter.AssetType, "direction": filter.Direction, "status": filter.Status} {
+	for key, value := range map[string]string{"blogger_name": filter.BloggerName, "symbol": filter.Symbol, "ts_code": filter.TSCode, "market": filter.Market, "asset_type": filter.AssetType, "direction": filter.Direction, "status": filter.Status, "source": filter.Source} {
 		if value != "" {
 			result[key] = value
 		}

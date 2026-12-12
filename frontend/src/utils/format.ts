@@ -84,4 +84,6 @@ export const rankingSortLabels: Record<string, string> = {
   beat_rate_lower: '跑赢比例下限（95%）',
   sample_count: '样本数',
   performance_score: '综合分',
+  win_rate_shrunk: '推荐胜率（收缩估计）',
+  excess_return_shrunk: '平均超额（收缩估计）',
 }

@@ -132,6 +132,9 @@ button { color: inherit; }
 .data-table tbody tr:last-child td { border-bottom: 0; }
 .data-table tbody tr.clickable { cursor: pointer; transition: .15s ease; }
 .data-table tbody tr.clickable:hover { background: rgba(207,107,77,.055); }
+.data-table tbody tr.selected { background: rgba(207,107,77,.09); box-shadow: inset 3px 0 0 var(--terracotta-deep); }
+.persistence-controls { margin: 0 21px 16px; padding: 14px; box-shadow: none; }
+.persistence-controls .field input[type="number"] { width: 96px; }
 .rank-number { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-soft); background: var(--paper-deep); font-family: Georgia, serif; }
 .rank-number.top { color: #fff8ef; background: var(--terracotta-deep); }
 .identity-cell { display: flex; align-items: center; gap: 10px; }

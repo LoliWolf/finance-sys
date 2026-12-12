@@ -2,9 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Activity, ArrowRight, CircleGauge, Clock3, FileText, RefreshCw, Search, UsersRound } from 'lucide-vue-next'
-import { api } from '../api/client'
-import { benchmarkLabel, loadPerformanceMeta } from '../api/performanceMeta'
-import type { BloggerRankingResponse, PerformanceMeta, RankingPersistenceMetric, RankingPersistenceResponse } from '../api/types'
+import { api, type Query } from '../api/client'
+import { loadPerformanceMeta, useBenchmarkChoice } from '../api/performanceMeta'
+import type { BloggerRankingResponse, PerformanceMeta, RankingPersistenceMetricName, RankingPersistenceResponse, RankingPersistenceSummary } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
 import MetricCard from '../components/MetricCard.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -30,8 +30,8 @@ const minSampleCount = ref(5)
 const sort = ref('win_rate')
 const windowOptions = computed(() => meta.value?.windows || [])
 const sortOptions = computed(() => meta.value?.sorts || [])
-const benchmarkName = computed(() => benchmarkLabel(meta.value))
-const reportQuery = computed(() => ({ window_days: windowDays.value, date_from: dateFrom.value, date_to: dateTo.value, market: market.value, asset_type: assetType.value, direction: direction.value, min_sample_count: minSampleCount.value, sort: sort.value }))
+const { benchmark, options: benchmarkOptions, label: benchmarkName } = useBenchmarkChoice(meta)
+const reportQuery = computed(() => ({ window_days: windowDays.value, date_from: dateFrom.value, date_to: dateTo.value, market: market.value, asset_type: assetType.value, direction: direction.value, min_sample_count: minSampleCount.value, sort: sort.value, benchmark: benchmark.value }))
 const { applied: reportFilters, dirty: reportDirty, accept: acceptReportFilters } = useReportScope(reportQuery)
 let loadVersion = 0
 const bloggerSearch = ref('')
@@ -50,6 +50,7 @@ async function initialize() {
     windowDays.value = value.default_window_days
     minSampleCount.value = value.default_min_sample_count
     sort.value = value.default_sort
+    persistenceWindow.value = value.windows.includes(5) ? 5 : value.default_window_days
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '评价配置加载失败'
     loading.value = false
@@ -63,7 +64,7 @@ async function load() {
   const query = { ...reportQuery.value }
   loading.value = true
   error.value = ''
-  void loadPersistence(query, version)
+  void loadPersistence(query)
   try {
     const response = await api.bloggerRankings({ ...query, limit: 100 })
     if (version !== loadVersion) return
@@ -78,35 +79,89 @@ async function load() {
   }
 }
 
-async function loadPersistence(query: Record<string, string | number>, version: number) {
+// The rolling test shares the market, asset, direction, date and benchmark filters of
+// the ranking but has its own window, periods, per-period minimum and source.
+const persistenceWindowOptions = computed(() => windowOptions.value.filter((value) => value <= 10))
+const persistenceWindow = ref(5)
+const persistenceRankDays = ref(10)
+const persistenceTestDays = ref(5)
+const persistenceStepDays = ref(5)
+const persistenceMinSamples = ref(3)
+const persistenceSource = ref('')
+const persistenceLoading = ref(false)
+let persistenceVersion = 0
+
+async function loadPersistence(query: Query = { ...(reportFilters.value || reportQuery.value) }) {
+  const version = ++persistenceVersion
   persistenceError.value = ''
+  persistenceLoading.value = true
   try {
-    const response = await api.rankingPersistence(query)
-    if (version === loadVersion) persistence.value = response
+    const response = await api.rankingPersistence({
+      date_from: query.date_from, date_to: query.date_to, market: query.market, asset_type: query.asset_type, direction: query.direction, benchmark: query.benchmark,
+      window_days: persistenceWindow.value, rank_days: persistenceRankDays.value, test_days: persistenceTestDays.value, step_days: persistenceStepDays.value,
+      min_sample_count: persistenceMinSamples.value, source: persistenceSource.value,
+    })
+    if (version === persistenceVersion) persistence.value = response
   } catch (cause) {
-    if (version !== loadVersion) return
+    if (version !== persistenceVersion) return
     persistence.value = null
     persistenceError.value = cause instanceof Error ? cause.message : '榜单预测力检验加载失败'
+  } finally {
+    if (version === persistenceVersion) persistenceLoading.value = false
   }
 }
 
-const persistenceLabels: Record<RankingPersistenceMetric['metric'], string> = { win_rate: '推荐胜率', excess_return: '平均超额' }
-function persistenceVerdict(metric: RankingPersistenceMetric) {
-  if (metric.rank_correlation === null || metric.significance_threshold === null) return '合格博主不足 3 位，无法检验'
-  if (Math.abs(metric.rank_correlation) < metric.significance_threshold) return '前后两段的排名没有显著关系'
-  return metric.rank_correlation > 0 ? '排名有显著延续性' : '排名显著反转'
+const persistenceLabels: Record<RankingPersistenceMetricName, string> = { win_rate: '推荐胜率', win_rate_shrunk: '推荐胜率（收缩）', excess_return: '平均超额', excess_return_shrunk: '平均超额（收缩）' }
+const persistenceMetric = ref<RankingPersistenceMetricName>('win_rate')
+function isExcessMetric(metric: RankingPersistenceMetricName) {
+  return metric === 'excess_return' || metric === 'excess_return_shrunk'
 }
-const persistenceOption = computed(() => {
-  const points = (persistence.value?.bloggers || []).filter((item) => item.before.avg_excess_return_ratio !== null && item.after.avg_excess_return_ratio !== null)
+function persistenceVerdict(summary: RankingPersistenceSummary) {
+  if (summary.fold_count < 2 || summary.t_threshold === null) return '可检验的折数不足 2 折'
+  if (summary.correlation_t === null) return '各折相关系数完全一致，无法计算 t 值'
+  if (Math.abs(summary.correlation_t) < summary.t_threshold) return '没有显著预测力'
+  return summary.correlation_t > 0 ? '排名有显著延续性' : '排名显著反转'
+}
+const persistenceOverlap = computed(() => !!persistence.value && persistence.value.rank_days > persistence.value.step_days)
+const persistenceFoldPoints = computed(() => {
+  const index = persistence.value?.summaries.findIndex((item) => item.metric === persistenceMetric.value) ?? -1
+  return (persistence.value?.folds || []).map((fold) => ({ fold, metric: index >= 0 ? fold.metrics[index] : undefined }))
+})
+const foldTooltip = (params: Array<{ dataIndex: number; seriesName: string; value: number | null }>) => {
+  const point = persistenceFoldPoints.value[params[0]?.dataIndex ?? 0]
+  if (!point) return ''
+  const lines = params.map((item) => `${item.seriesName} ${item.value === null || item.value === undefined ? '—' : formatNumber(item.value, 3)}`)
+  return [`检验期 ${point.fold.test_from} 至 ${point.fold.test_to}`, `排名期 ${point.fold.rank_from} 至 ${point.fold.rank_to}`, `参与博主 ${point.metric?.blogger_count ?? 0}`, ...lines].join('<br/>')
+}
+const correlationOption = computed(() => {
+  const points = persistenceFoldPoints.value
   return {
-    tooltip: {
-      trigger: 'item', backgroundColor: '#2e2b26', borderWidth: 0, textStyle: { color: '#fff8ef', fontSize: 11 },
-      formatter: (params: { data: { name: string; value: [number, number] } }) => `${params.data.name}<br/>前段平均超额 ${formatPercent(params.data.value[0])}<br/>后段平均超额 ${formatPercent(params.data.value[1])}`,
-    },
-    grid: { left: 56, right: 24, top: 24, bottom: 42 },
-    xAxis: { type: 'value', name: '前段平均超额', nameLocation: 'middle', nameGap: 26, nameTextStyle: { color: '#8a8278' }, axisLabel: { formatter: (value: number) => `${(value * 100).toFixed(0)}%`, color: '#756d63' }, splitLine: { lineStyle: { color: 'rgba(68,55,43,.08)' } } },
-    yAxis: { type: 'value', name: '后段平均超额', nameTextStyle: { color: '#8a8278' }, axisLabel: { formatter: (value: number) => `${(value * 100).toFixed(0)}%`, color: '#756d63' }, splitLine: { lineStyle: { color: 'rgba(68,55,43,.08)' } } },
-    series: [{ type: 'scatter', symbolSize: 11, data: points.map((item) => ({ name: item.blogger_name, value: [item.before.avg_excess_return_ratio, item.after.avg_excess_return_ratio], itemStyle: { color: (item.after.avg_excess_return_ratio || 0) >= 0 ? '#52725f' : '#bd674f', opacity: 0.8 } })) }],
+    tooltip: { ...tooltip, formatter: foldTooltip },
+    legend: { bottom: 2, textStyle: { color: '#766e64', fontSize: 10 } },
+    grid: { left: 48, right: 24, top: 20, bottom: 52 },
+    xAxis: { type: 'category', data: points.map((item) => item.fold.test_from.slice(5)), ...axisStyle },
+    yAxis: { type: 'value', min: -1, max: 1, ...axisStyle },
+    series: [
+      { name: '排名相关系数 ρ', type: 'line', data: points.map((item) => item.metric?.rank_correlation ?? null), symbolSize: 6, lineStyle: { width: 2, color: '#b95e43' }, itemStyle: { color: '#b95e43' }, connectNulls: false },
+      { name: '显著性门槛 +', type: 'line', data: points.map((item) => item.metric?.significance_threshold ?? null), symbol: 'none', lineStyle: { type: 'dashed', color: '#8a8278' }, itemStyle: { color: '#8a8278' } },
+      { name: '显著性门槛 −', type: 'line', data: points.map((item) => (item.metric?.significance_threshold === null || item.metric?.significance_threshold === undefined ? null : -item.metric.significance_threshold)), symbol: 'none', lineStyle: { type: 'dashed', color: '#8a8278' }, itemStyle: { color: '#8a8278' } },
+    ],
+  }
+})
+const thirdsOption = computed(() => {
+  const points = persistenceFoldPoints.value
+  const percent = (value: number) => `${(value * 100).toFixed(isExcessMetric(persistenceMetric.value) ? 1 : 0)}%`
+  return {
+    tooltip: { ...tooltip, formatter: foldTooltip },
+    legend: { bottom: 2, textStyle: { color: '#766e64', fontSize: 10 } },
+    grid: { left: 52, right: 24, top: 20, bottom: 52 },
+    xAxis: { type: 'category', data: points.map((item) => item.fold.test_from.slice(5)), ...axisStyle },
+    yAxis: { type: 'value', scale: true, ...axisStyle, axisLabel: { ...axisStyle.axisLabel, formatter: percent } },
+    series: [
+      { name: '排名前 1/3', type: 'line', data: points.map((item) => item.metric?.top_third_after ?? null), symbolSize: 6, lineStyle: { width: 2, color: '#52725f' }, itemStyle: { color: '#52725f' } },
+      { name: '排名后 1/3', type: 'line', data: points.map((item) => item.metric?.bottom_third_after ?? null), symbolSize: 6, lineStyle: { width: 2, color: '#bd674f' }, itemStyle: { color: '#bd674f' } },
+      { name: '全部参与博主', type: 'line', data: points.map((item) => item.metric?.all_after ?? null), symbol: 'none', lineStyle: { type: 'dashed', color: '#8a8278' }, itemStyle: { color: '#8a8278' } },
+    ],
   }
 })
 
@@ -231,6 +286,7 @@ onMounted(initialize)
       <div class="field"><label>方向</label><select v-model="direction"><option value="">全部</option><option value="LONG">做多</option><option value="SHORT">做空</option></select></div>
       <div class="field"><label>最少样本</label><input v-model.number="minSampleCount" type="number" min="0" max="1000" /></div>
       <div class="field"><label>排序</label><select v-model="sort"><option v-for="value in sortOptions" :key="value" :value="value">{{ rankingSortLabels[value] || value }}</option></select></div>
+      <div v-if="benchmarkOptions.length > 1" class="field"><label>超额基准</label><select v-model="benchmark" data-testid="benchmark-select"><option v-for="item in benchmarkOptions" :key="item.ts_code" :value="item.default ? '' : item.ts_code">{{ item.name || item.ts_code }}{{ item.default ? '（默认）' : '' }}</option></select></div>
       <button class="button primary" type="button" @click="load">应用筛选</button>
     </section>
 
@@ -255,7 +311,7 @@ onMounted(initialize)
 
         <article class="panel span-12 ranking-panel">
           <header class="panel-header">
-            <div><h2>博主表现榜</h2><p>胜率下方是 95% 置信区间，样本越少区间越宽；“跑赢基准”和“超额”对比同一入场至退出区间的 {{ benchmarkName }}。文章胜率：一篇文章里盈利票多于亏损票记为胜；收益为 0 不计盈亏，盈亏持平不算胜但计入分母。按“文章胜率下限”排序时，篇数多且胜率高的博主优先。</p></div>
+            <div><h2>博主表现榜</h2><p>胜率下方是 95% 置信区间，样本越少区间越宽；“跑赢基准”和“超额”对比同一入场至退出区间的 {{ benchmarkName }}。文章胜率：一篇文章里盈利票多于亏损票记为胜；收益为 0 不计盈亏，盈亏持平不算胜但计入分母。按“文章胜率下限”排序时，篇数多且胜率高的博主优先。“收缩”是经验贝叶斯估计：样本少的博主向当前筛选的整体水平靠拢<template v-if="data.shrinkage.win_rate_half_weight_samples !== null">，胜率约 {{ formatNumber(data.shrinkage.win_rate_half_weight_samples, 0) }} 条<template v-if="data.shrinkage.excess_half_weight_samples !== null">、超额约 {{ formatNumber(data.shrinkage.excess_half_weight_samples, 0) }} 条</template>样本时博主自己的记录才占一半权重</template>。</p></div>
             <div class="ranking-search">
               <div class="field"><div class="search-input"><Search :size="15" /><input v-model="bloggerSearch" type="search" placeholder="搜索博主名字" aria-label="搜索博主名字" data-testid="blogger-search" /></div></div>
               <span class="muted">{{ windowDays }} 个交易日</span>
@@ -272,9 +328,9 @@ onMounted(initialize)
                   <td><div class="identity-cell"><span class="avatar">{{ item.blogger_name.slice(0, 1) }}</span><span><strong>{{ item.blogger_name }}</strong><small>{{ item.institution || '独立研究者' }}</small></span></div></td>
                   <td><strong>{{ formatNumber(item.performance_score, 1) }}</strong></td>
                   <td>{{ item.evaluated_count }} <small class="muted">/ {{ item.sample_count }}</small></td>
-                  <td><span class="return-value" :class="item.win_rate >= .5 ? 'positive' : 'negative'">{{ formatPercent(item.win_rate) }}</span><br /><small class="muted">{{ formatInterval(item.win_rate_lower, item.win_rate_upper) }}</small></td>
+                  <td><span class="return-value" :class="item.win_rate >= .5 ? 'positive' : 'negative'">{{ formatPercent(item.win_rate) }}</span><br /><small class="muted">{{ formatInterval(item.win_rate_lower, item.win_rate_upper) }}</small><br /><small class="muted">收缩 {{ formatPercent(item.win_rate_shrunk) }}</small></td>
                   <td><span class="return-value" :class="item.beat_rate >= .5 ? 'positive' : 'negative'">{{ formatPercent(item.excess_sample_count ? item.beat_rate : null) }}</span><br /><small class="muted">{{ formatInterval(item.beat_rate_lower, item.beat_rate_upper) }}</small></td>
-                  <td><span class="return-value" :class="returnTone(item.excess_sample_count ? item.avg_excess_return_ratio : null)">{{ formatPercent(item.excess_sample_count ? item.avg_excess_return_ratio : null) }}</span></td>
+                  <td><span class="return-value" :class="returnTone(item.excess_sample_count ? item.avg_excess_return_ratio : null)">{{ formatPercent(item.excess_sample_count ? item.avg_excess_return_ratio : null) }}</span><br /><small class="muted">收缩 {{ formatPercent(item.avg_excess_return_shrunk) }}</small></td>
                   <td>{{ item.evaluated_article_count }} <small class="muted">/ {{ item.article_count }}</small></td>
                   <td><span class="return-value" :class="item.article_win_rate >= .5 ? 'positive' : 'negative'">{{ formatPercent(item.evaluated_article_count ? item.article_win_rate : null) }}</span><br /><small class="muted">{{ formatInterval(item.article_win_rate_lower, item.article_win_rate_upper) }}</small></td>
                   <td><span class="return-value" :class="returnTone(item.avg_return_ratio)">{{ formatPercent(item.avg_return_ratio) }}</span></td>
@@ -291,31 +347,50 @@ onMounted(initialize)
           </div>
         </article>
 
-        <article class="panel span-7" data-testid="ranking-persistence">
+        <article class="panel span-12" data-testid="ranking-persistence">
           <header class="panel-header">
-            <div><h2>榜单预测力检验</h2><p>按推荐日期把当前筛选的样本切成前后两段，只看两段都至少有 {{ persistence?.min_sample_count ?? minSampleCount }} 条样本的博主：前段排在前面的人，后段是否仍然靠前。相关系数绝对值低于显著性门槛时，说明榜单对之后的表现没有预测力。</p></div>
-            <span v-if="persistence?.split_date" class="muted">{{ persistence.before_from }} 至 {{ persistence.split_date }} 前 / 之后至 {{ persistence.after_to }}</span>
+            <div><h2>榜单预测力检验（滚动）</h2><p>每一折先用“排名期”内已经出结果的推荐给博主排名（只用当时已知的结果），再看紧接着的“检验期”里他们新推荐的表现；每隔“步长”个交易日滚动一次。两段都至少有 {{ persistence?.min_sample_count ?? persistenceMinSamples }} 条样本的博主才参与。沿用上方的市场、资产、方向、推荐日期和超额基准筛选。t 值把各折的相关系数合起来看，超过门槛才算显著<template v-if="persistenceOverlap">；排名期比步长长时相邻折会共用数据，t 值偏乐观</template>。</p></div>
+            <span v-if="persistence?.folds.length" class="muted">{{ persistence.folds.length }} 折 · {{ persistence.folds[0].test_from }} 至 {{ persistence.folds[persistence.folds.length - 1].test_to }}</span>
           </header>
+          <div class="filter-bar persistence-controls">
+            <div class="field">
+              <label>评价窗口</label>
+              <div class="segmented">
+                <button v-for="value in persistenceWindowOptions" :key="value" type="button" :class="{ active: persistenceWindow === value }" @click="persistenceWindow = value; loadPersistence()">{{ value }} 日</button>
+              </div>
+            </div>
+            <div class="field"><label>排名期（交易日）</label><input v-model.number="persistenceRankDays" type="number" min="1" max="120" /></div>
+            <div class="field"><label>检验期（交易日）</label><input v-model.number="persistenceTestDays" type="number" min="1" max="120" /></div>
+            <div class="field"><label>步长（交易日）</label><input v-model.number="persistenceStepDays" type="number" min="1" max="120" /></div>
+            <div class="field"><label>每段最少样本</label><input v-model.number="persistenceMinSamples" type="number" min="1" max="1000" /></div>
+            <div class="field"><label>来源</label><select v-model="persistenceSource" data-testid="persistence-source"><option value="">全部来源</option><option v-for="item in meta?.sources || []" :key="item.key" :value="item.key">{{ item.label }}</option></select></div>
+            <button class="button" type="button" :disabled="persistenceLoading" @click="loadPersistence()"><RefreshCw :size="16" :class="{ spin: persistenceLoading }" />重新检验</button>
+          </div>
           <p v-if="persistenceError" class="error-banner">{{ persistenceError }}</p>
           <div v-else-if="persistence" class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>指标</th><th>合格博主</th><th>排名相关系数</th><th>显著性门槛</th><th>前段前 1/3 的后段表现</th><th>前段后 1/3 的后段表现</th><th>结论</th></tr></thead>
+              <thead><tr><th>排名依据</th><th>可检验折数</th><th>平均参与博主</th><th>平均相关系数</th><th>相关为正的折</th><th>单折显著 正 / 负</th><th>t 值 / 门槛</th><th>排名前 1/3 检验期</th><th>排名后 1/3 检验期</th><th>全部参与博主</th><th>结论</th></tr></thead>
               <tbody>
-                <tr v-for="metric in persistence.metrics" :key="metric.metric">
-                  <td><strong>{{ persistenceLabels[metric.metric] }}</strong></td>
-                  <td>{{ metric.blogger_count }}</td>
-                  <td>{{ formatNumber(metric.rank_correlation, 2) }}</td>
-                  <td>{{ metric.significance_threshold === null ? '—' : `±${formatNumber(metric.significance_threshold, 2)}` }}</td>
-                  <td><span class="return-value" :class="metric.metric === 'excess_return' ? returnTone(metric.top_third_after) : ''">{{ formatPercent(metric.top_third_after) }}</span></td>
-                  <td><span class="return-value" :class="metric.metric === 'excess_return' ? returnTone(metric.bottom_third_after) : ''">{{ formatPercent(metric.bottom_third_after) }}</span></td>
-                  <td>{{ persistenceVerdict(metric) }}</td>
+                <tr v-for="summary in persistence.summaries" :key="summary.metric" class="clickable" :class="{ selected: summary.metric === persistenceMetric }" @click="persistenceMetric = summary.metric">
+                  <td><strong>{{ persistenceLabels[summary.metric] }}</strong><br /><small class="muted">检验{{ isExcessMetric(summary.metric) ? '平均超额' : '推荐胜率' }}</small></td>
+                  <td>{{ summary.fold_count }}</td>
+                  <td>{{ formatNumber(summary.mean_blogger_count, 1) }}</td>
+                  <td>{{ formatNumber(summary.mean_correlation, 3) }}</td>
+                  <td>{{ formatPercent(summary.positive_share) }}</td>
+                  <td>{{ summary.significant_positive }} / {{ summary.significant_negative }}</td>
+                  <td>{{ formatNumber(summary.correlation_t, 2) }} <small class="muted">/ ±{{ formatNumber(summary.t_threshold, 2) }}</small></td>
+                  <td><span class="return-value" :class="isExcessMetric(summary.metric) ? returnTone(summary.mean_top_third_after) : ''">{{ formatPercent(summary.mean_top_third_after) }}</span></td>
+                  <td><span class="return-value" :class="isExcessMetric(summary.metric) ? returnTone(summary.mean_bottom_third_after) : ''">{{ formatPercent(summary.mean_bottom_third_after) }}</span></td>
+                  <td>{{ formatPercent(summary.mean_all_after) }}</td>
+                  <td>{{ persistenceVerdict(summary) }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <StatePanel v-else loading />
         </article>
-        <ChartPanel class="span-5" title="前段与后段平均超额" description="每个点是一位合格博主；如果榜单有预测力，点会沿左下到右上分布。" :option="persistenceOption" />
+        <ChartPanel class="span-6" :title="`各折排名相关系数 · ${persistenceLabels[persistenceMetric]}`" description="每个点是一折；落在两条虚线之间说明这一折的排名对检验期没有显著预测力。点击上表切换排名依据。" :option="correlationOption" />
+        <ChartPanel class="span-6" :title="`前 1/3 与后 1/3 的检验期表现 · ${persistenceLabels[persistenceMetric]}`" description="榜单有用时，前 1/3（绿）应持续高于后 1/3（红）。" :option="thirdsOption" />
       </section>
       <StatePanel v-else :loading="loading" />
     </template>

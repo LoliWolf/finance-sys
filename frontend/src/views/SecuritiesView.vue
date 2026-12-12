@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Flame, Layers3, RefreshCw, Search, UsersRound } from 'lucide-vue-next'
 import { api } from '../api/client'
-import { loadPerformanceMeta } from '../api/performanceMeta'
+import { loadPerformanceMeta, useBenchmarkChoice } from '../api/performanceMeta'
 import type { PerformanceMeta, RecommendationPerformanceList, SecurityRankingItem, SecurityRankingResponse } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
 import MetricCard from '../components/MetricCard.vue'
@@ -29,7 +29,8 @@ const assetType = ref('')
 const minSampleCount = ref(3)
 const sort = ref('sample_count')
 const search = ref('')
-const reportQuery = computed(() => ({ window_days: windowDays.value, market: market.value, asset_type: assetType.value, min_sample_count: minSampleCount.value, sort: sort.value }))
+const { benchmark, options: benchmarkOptions } = useBenchmarkChoice(meta)
+const reportQuery = computed(() => ({ window_days: windowDays.value, market: market.value, asset_type: assetType.value, min_sample_count: minSampleCount.value, sort: sort.value, benchmark: benchmark.value }))
 const { applied: reportFilters, dirty: reportDirty, accept: acceptReportFilters } = useReportScope(reportQuery)
 const exportQuery = computed(() => ({ ...reportFilters.value, search: search.value.trim(), selected_ts_code: selected.value?.ts_code || '' }))
 let loadVersion = 0
@@ -75,7 +76,7 @@ async function selectSecurity(item: SecurityRankingItem) {
   selectedRecommendations.value = null
   detailLoading.value = true
   try {
-    const response = await api.securityRecommendations(item.ts_code, { window_days: reportFilters.value?.window_days || windowDays.value, market: reportFilters.value?.market, asset_type: reportFilters.value?.asset_type, limit: 30 })
+    const response = await api.securityRecommendations(item.ts_code, { window_days: reportFilters.value?.window_days || windowDays.value, market: reportFilters.value?.market, asset_type: reportFilters.value?.asset_type, benchmark: reportFilters.value?.benchmark, limit: 30 })
     if (version !== selectionVersion) return
     selectedRecommendations.value = response
   } catch (cause) {
@@ -132,6 +133,7 @@ onMounted(initialize)
 		<div class="field"><label>资产</label><select v-model="assetType"><option value="">全部</option><option value="A_SHARE">A 股</option><option value="ETF">ETF</option><option value="SECTOR">板块指数</option></select></div>
       <div class="field"><label>最少样本</label><input v-model.number="minSampleCount" type="number" min="0" /></div>
       <div class="field"><label>排序</label><select v-model="sort"><option value="sample_count">热度</option><option value="win_rate">胜率</option><option value="win_rate_lower">胜率下限（95%）</option><option value="avg_return">平均收益</option><option value="excess_return">平均超额</option></select></div>
+      <div v-if="benchmarkOptions.length > 1" class="field"><label>超额基准</label><select v-model="benchmark"><option v-for="item in benchmarkOptions" :key="item.ts_code" :value="item.default ? '' : item.ts_code">{{ item.name || item.ts_code }}{{ item.default ? '（默认）' : '' }}</option></select></div>
       <button class="button primary" type="button" @click="load">应用筛选</button>
     </section>
 

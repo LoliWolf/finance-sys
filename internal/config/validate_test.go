@@ -565,6 +565,16 @@ func TestValidateBenchmarkAndRankingSorts(t *testing.T) {
 	require.ErrorContains(t, config.Validate(&cfg), "benchmark_ts_code")
 
 	cfg.Evaluation.RecommendationPerformance.BenchmarkTSCode = ""
+	require.ErrorContains(t, config.Validate(&cfg), "benchmark_options needs benchmark_ts_code")
+
+	cfg.Evaluation.RecommendationPerformance.BenchmarkTSCode = "510300.SH"
+	cfg.Evaluation.RecommendationPerformance.BenchmarkOptions = []string{"510500.SH", "510300.SH"}
+	require.ErrorContains(t, config.Validate(&cfg), "must not repeat benchmark_ts_code")
+	cfg.Evaluation.RecommendationPerformance.BenchmarkOptions = []string{"510500"}
+	require.ErrorContains(t, config.Validate(&cfg), "benchmark_options must contain upper-case ts_codes")
+
+	cfg.Evaluation.RecommendationPerformance.BenchmarkOptions = nil
+	cfg.Evaluation.RecommendationPerformance.BenchmarkTSCode = ""
 	require.NoError(t, config.Validate(&cfg), "an empty benchmark disables excess returns")
 
 	for _, sort := range config.RankingSorts {

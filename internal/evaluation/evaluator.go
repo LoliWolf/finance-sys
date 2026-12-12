@@ -207,14 +207,27 @@ func EvaluateWindow(input Input) Result {
 	result.WorstTradeDate = timePtr(worstDate)
 	result.AdjustmentFactor = floatPtr(adjustmentFactor)
 	if benchmarkReturn, ok := input.Benchmark.windowReturn(windowTradingDates); ok {
-		benchmarkDirectionReturn := benchmarkReturn
-		if direction == "SHORT" {
-			benchmarkDirectionReturn = 1/(1+benchmarkReturn) - 1
-		}
 		result.BenchmarkReturnRatio = floatPtr(benchmarkReturn)
-		result.ExcessReturnRatio = floatPtr(directionReturn - benchmarkDirectionReturn)
+		result.ExcessReturnRatio = floatPtr(ExcessReturn(direction, directionReturn, benchmarkReturn))
 	}
 	return result
+}
+
+// BenchmarkWindowReturn prices one fixed window, given as its market trading
+// dates, on the benchmark series. Statistics use it to compare stored windows
+// with another benchmark exactly as the evaluation would have.
+func BenchmarkWindowReturn(series *Series, dates []time.Time) (float64, bool) {
+	return series.windowReturn(dates)
+}
+
+// ExcessReturn compares a direction return with the benchmark over the same
+// window; a SHORT recommendation is compared with shorting the benchmark.
+func ExcessReturn(direction string, directionReturn float64, benchmarkReturn float64) float64 {
+	benchmarkDirectionReturn := benchmarkReturn
+	if strings.ToUpper(strings.TrimSpace(direction)) == "SHORT" {
+		benchmarkDirectionReturn = 1/(1+benchmarkReturn) - 1
+	}
+	return directionReturn - benchmarkDirectionReturn
 }
 
 // adjustForCorporateActions rescales every session after the first so prices
