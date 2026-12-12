@@ -1121,3 +1121,67 @@ export interface BloggerBlacklistResponse {
   batch_id: string
   results: BloggerBlacklistSourceResult[]
 }
+
+export type TargetSuggestion = 'RESOLVABLE' | 'UNIQUE' | 'CANDIDATES' | 'NONE'
+export type TargetDecisionKind = 'ALIAS' | 'SUPPLEMENTED' | 'NON_TARGET'
+
+export interface TargetCandidate {
+  security_master_id: number
+  ts_code: string
+  name: string
+  asset_type: string
+  basis: 'NAME' | 'ALIAS' | 'CODE' | 'NAME_CONTAINS' | 'ETF_INDEX' | 'SECTOR' | 'SEARCH'
+  amount?: number
+}
+
+export interface TargetGovernanceDecision {
+  id: number
+  normalized_target: string
+  raw_target: string
+  decision: TargetDecisionKind
+  security_master_id: number | null
+  ts_code: string
+  security_name: string
+  supplement_task_run_id: number | null
+  created_at: string
+  updated_at: string
+}
+
+export interface TargetGroup {
+  normalized_target: string
+  raw_target: string
+  mentions: number
+  documents: number
+  target_kind: string
+  reason_code: string
+  decision?: TargetGovernanceDecision
+  suggestion: TargetSuggestion
+  candidates: TargetCandidate[]
+}
+
+export interface TargetSupplementRun {
+  id: number
+  status: string
+  queued_at: string
+  finished_at?: string
+  error?: string
+  output?: { documents: number; supplemented: number; added: number; unchanged: number; failed: number; errors?: string[]; evaluation_run_ids: number[] }
+}
+
+export interface TargetGovernanceOverview {
+  days: number
+  since: string
+  groups: TargetGroup[]
+  supplements: TargetSupplementRun[]
+}
+
+export interface TargetDecisionRequest {
+  items: Array<{ normalized_target: string; action: TargetDecisionKind | 'RESET'; security_master_id?: number }>
+}
+
+export interface TargetDecisionResponse {
+  applied: number
+  skipped: Array<{ normalized_target: string; reason: string }>
+  documents: number
+  supplement_run_id?: number
+}

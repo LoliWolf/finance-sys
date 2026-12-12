@@ -597,3 +597,15 @@ button { color: inherit; }
 .profile-link { margin-left: 4px; vertical-align: -1px; }
 .pager { padding: 12px 18px; display: flex; align-items: center; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--line); }
 .operations-log { margin-top: 22px; }
+
+/* Target governance */
+.governance-table td { vertical-align: top; }
+.candidate-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 560px; white-space: normal; }
+.candidate-chip { padding: 5px 10px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.4); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.candidate-chip small { color: var(--ink-soft); font-size: 10px; }
+.candidate-chip.active { border-color: var(--terracotta-deep); background: rgba(207,107,77,.1); box-shadow: inset 0 0 0 1px var(--terracotta-deep); }
+.candidate-chip:disabled { cursor: default; opacity: .6; }
+.candidate-search { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.candidate-search input { width: 160px; }
+.governance-actions { white-space: nowrap; }
+.governance-actions .button { min-height: 32px; margin: 0 6px 6px 0; padding: 0 11px; font-size: 12px; }

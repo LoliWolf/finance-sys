@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -123,6 +124,11 @@ func (s *MarketDataService) RefreshSecurityMaster(ctx context.Context, request S
 		return nil, fmt.Errorf("security master refresh returned an incomplete snapshot")
 	}
 
+	etfAmounts, err := s.latestETFAmounts(ctx, uniqueStrings(fetchedCodes["ETF"]), asOfDate)
+	if err != nil {
+		return nil, err
+	}
+
 	aliasCount := 0
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := dal.SecurityMasters.UpsertBatch(ctx, tx, allModels, 500); err != nil {
@@ -136,7 +142,7 @@ func (s *MarketDataService) RefreshSecurityMaster(ctx context.Context, request S
 		if err != nil {
 			return err
 		}
-		aliases := refreshedAliasModels(stored, allModels, allAliases, maintained)
+		aliases := refreshedAliasModels(stored, allModels, allAliases, maintained, etfAmounts)
 		if err := dal.SecurityAliases.DeactivateByAliasTypes(ctx, tx, generatedSecurityAliasTypes); err != nil {
 			return err
 		}
@@ -163,6 +169,26 @@ func (s *MarketDataService) RefreshSecurityMaster(ctx context.Context, request S
 		AliasCount:     aliasCount,
 		TokenAlias:     tokenAlias,
 	}, nil
+}
+
+// latestETFAmounts reads each ETF's turnover on the latest session on or
+// before asOfDate; the busiest ETF of an index takes its index+ETF alias.
+func (s *MarketDataService) latestETFAmounts(ctx context.Context, codes []string, asOfDate time.Time) (map[string]float64, error) {
+	latest, err := dal.StockDailyQuotes.QueryLatestTradeDate(ctx, s.db, MarketDataSourceTushare)
+	if errors.Is(err, dal.ErrNotFound) {
+		return map[string]float64{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find the latest quote session for ETF aliases: %w", err)
+	}
+	if latest.After(asOfDate) {
+		latest = asOfDate
+	}
+	amounts, err := dal.StockDailyQuotes.QueryAmountsOnDate(ctx, s.db, codes, MarketDataSourceTushare, latest)
+	if err != nil {
+		return nil, fmt.Errorf("load ETF amounts for aliases: %w", err)
+	}
+	return amounts, nil
 }
 
 func (s *MarketDataService) fetchLatestDCIndex(ctx context.Context, tokens []config.TushareTokenConfig, asOfDate time.Time, fields []string) ([]marketdata.ProviderRow, time.Time, string, error) {
@@ -326,7 +352,7 @@ func masterAliases(model db_model.SecurityMaster) []securityMasterAliasCandidate
 // refreshedAliasModels adds short names checked against every name and alias of
 // the new snapshot, including aliases maintained outside the refresh such as
 // historical names.
-func refreshedAliasModels(stored []db_model.SecurityMaster, snapshot []db_model.SecurityMaster, candidates []securityMasterAliasCandidate, maintained []db_model.SecurityAlias) []db_model.SecurityAlias {
+func refreshedAliasModels(stored []db_model.SecurityMaster, snapshot []db_model.SecurityMaster, candidates []securityMasterAliasCandidate, maintained []db_model.SecurityAlias, etfAmounts map[string]float64) []db_model.SecurityAlias {
 	active := make(map[string]bool, len(snapshot))
 	for _, model := range snapshot {
 		active[model.TSCode] = model.IsActive
@@ -390,6 +416,11 @@ func refreshedAliasModels(stored []db_model.SecurityMaster, snapshot []db_model.
 		shortNameConflicts = append(shortNameConflicts, securityTerm{value: NormalizeSecurityAlias(foldSecurityName(candidate.Alias)), tsCode: candidate.TSCode})
 	}
 	all = append(all, sectorShortNames...)
+	etfAliases := etfConventionAliases(snapshot, owners, etfAmounts)
+	for _, candidate := range etfAliases {
+		shortNameConflicts = append(shortNameConflicts, securityTerm{value: NormalizeSecurityAlias(foldSecurityName(candidate.Alias)), tsCode: candidate.TSCode})
+	}
+	all = append(all, etfAliases...)
 	all = append(all, shortNameAliases(snapshot, shortNameConflicts)...)
 	return securityAliasModels(stored, all)
 }

@@ -45,7 +45,7 @@ func generatedAliasesOf(t *testing.T, aliasType string) map[string][]string {
 		candidates = append(candidates, masterAliases(model)...)
 	}
 	result := map[string][]string{}
-	for _, alias := range refreshedAliasModels(stored, snapshot, candidates, nil) {
+	for _, alias := range refreshedAliasModels(stored, snapshot, candidates, nil, nil) {
 		if alias.AliasType == aliasType {
 			result[alias.AliasName] = append(result[alias.AliasName], codeByID[alias.SecurityMasterID])
 		}

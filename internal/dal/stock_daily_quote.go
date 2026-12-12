@@ -131,6 +131,33 @@ func (*StockDailyQuoteDML) QueryPriceBarsByTSCodesRange(ctx context.Context, db 
 	return models, nil
 }
 
+// QueryAmountsOnDate returns each code's turnover (amount) on one session;
+// codes without a quote that day are absent.
+func (*StockDailyQuoteDML) QueryAmountsOnDate(ctx context.Context, db *gorm.DB, tsCodes []string, source string, tradeDate time.Time) (map[string]float64, error) {
+	amounts := make(map[string]float64, len(tsCodes))
+	const queryBatchSize = 500
+	for start := 0; start < len(tsCodes); start += queryBatchSize {
+		end := min(start+queryBatchSize, len(tsCodes))
+		var rows []struct {
+			TSCode string
+			Amount float64
+		}
+		err := db.WithContext(ctx).
+			Model(&db_model.StockDailyQuote{}).
+			Select("ts_code", "amount").
+			Where("ts_code IN ?", tsCodes[start:end]).
+			Where("source = ? AND trade_date = ?", source, tradeDate).
+			Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			amounts[row.TSCode] = row.Amount
+		}
+	}
+	return amounts, nil
+}
+
 func (*StockDailyQuoteDML) QueryLatestTradeDate(ctx context.Context, db *gorm.DB, source string) (time.Time, error) {
 	var result struct {
 		TradeDate *time.Time

@@ -139,7 +139,7 @@ func TestRefreshedAliasModelsAddShortNamesForStoredSecurities(t *testing.T) {
 	// 华灿光电's legal name starting with 京东方 does not.
 	maintained := []db_model.SecurityAlias{{SecurityMasterID: 1, AliasName: "锐捷电路", AliasType: "HISTORICAL_NAME", IsActive: true}}
 
-	models := refreshedAliasModels(stored, snapshot, candidates, maintained)
+	models := refreshedAliasModels(stored, snapshot, candidates, maintained, nil)
 
 	short := map[string]int64{}
 	for _, model := range models {
@@ -160,7 +160,7 @@ func TestRefreshedAliasModelsDropVariantThatIsAnotherIssuersName(t *testing.T) {
 	stored := []db_model.SecurityMaster{{ID: 1, TSCode: "688001.SH", Name: "华兴-U", IsActive: true}, {ID: 2, TSCode: "600001.SH", Name: "华兴", IsActive: true}}
 	candidates := append(masterAliases(snapshot[0]), masterAliases(snapshot[1])...)
 
-	for _, model := range refreshedAliasModels(stored, snapshot, candidates, nil) {
+	for _, model := range refreshedAliasModels(stored, snapshot, candidates, nil, nil) {
 		require.NotEqual(t, "华兴", model.AliasName, "stripping -U must not make 华兴 ambiguous")
 	}
 }
@@ -195,4 +195,46 @@ func TestEmbeddedCodeNameMatchesWrittenName(t *testing.T) {
 	require.True(t, embeddedCodeNameMatches("", etf))
 	require.False(t, embeddedCodeNameMatches("三安光电", db_model.SecurityMaster{Name: "士兰微", FullName: "杭州士兰微电子股份有限公司"}))
 	require.False(t, embeddedCodeNameMatches("医疗ETF", etf))
+
+	// The written form names the index; digits and the legal name come from etf_basic.
+	chips := db_model.SecurityMaster{Name: "汇添富上证科创板芯片ETF", FullName: "汇添富上证科创板芯片ETF", AssetType: "ETF",
+		RawJSON: []byte(`{"index_name":"上证科创芯片","cname":"汇添富上证科创板芯片交易型开放式指数证券投资基金"}`)}
+	require.True(t, embeddedCodeNameMatches("科创芯片50ETF", chips))
+	composite := db_model.SecurityMaster{Name: "汇添富上证科创板综合ETF", FullName: "汇添富上证科创板综合ETF", AssetType: "ETF", RawJSON: []byte(`{"index_name":"科创综指"}`)}
+	require.True(t, embeddedCodeNameMatches("科创综指ETF汇添富", composite))
+	require.False(t, embeddedCodeNameMatches("医疗50ETF", chips), "digits are skipped, other characters still have to match")
+	require.False(t, embeddedCodeNameMatches("三安光电50", db_model.SecurityMaster{Name: "士兰微", FullName: "士兰微"}), "only ETFs skip digits")
+}
+
+func TestETFConventionAliases(t *testing.T) {
+	etf := func(code string, index string, manager string) db_model.SecurityMaster {
+		return db_model.SecurityMaster{TSCode: code, AssetType: "ETF", IsActive: true, RawJSON: []byte(`{"index_name":"` + index + `","mgr_name":"` + manager + `"}`)}
+	}
+	snapshot := []db_model.SecurityMaster{
+		etf("589350.SH", "科创芯片设计", "银华基金"),
+		etf("588750.SH", "上证科创芯片", "汇添富基金"),
+		etf("588200.SH", "上证科创芯片", "嘉实基金"),
+		// Two ETFs of one manager on one index: neither takes the alias.
+		etf("510300.SH", "沪深300", "华泰柏瑞基金"),
+		etf("515330.SH", "沪深300", "华泰柏瑞基金"),
+		etf("512100.SH", "中证1000", "南方基金"),
+		{TSCode: "600519.SH", AssetType: "STOCK", IsActive: true},
+	}
+	owners := map[string]map[string]struct{}{"中证1000etf南方": {"999999.SH": {}}}
+	amounts := map[string]float64{"589350.SH": 10, "588750.SH": 100, "588200.SH": 500, "510300.SH": 900, "515330.SH": 1}
+	got := map[string]string{}
+	for _, alias := range etfConventionAliases(snapshot, owners, amounts) {
+		require.Equal(t, securityAliasTypeETFConvention, alias.AliasType)
+		got[alias.Alias] = alias.TSCode
+	}
+	require.Equal(t, map[string]string{
+		"科创芯片设计ETF银华":  "589350.SH",
+		"上证科创芯片ETF汇添富": "588750.SH",
+		"上证科创芯片ETF嘉实":  "588200.SH",
+		"科创芯片设计ETF":    "589350.SH",
+		"上证科创芯片ETF":    "588200.SH",
+		"沪深300ETF":     "510300.SH",
+	}, got, "the busiest ETF takes index+ETF; a taken or shared name is skipped; no amount, no index alias")
+	require.Equal(t, "银华", etfManagerShortName("银华基金"))
+	require.Equal(t, "易方达", etfManagerShortName("易方达基金管理有限公司"))
 }

@@ -13,6 +13,7 @@ import (
 	"finance-sys/internal/agentclient"
 	"finance-sys/internal/config"
 	"finance-sys/internal/dal"
+	"finance-sys/internal/domain"
 	"finance-sys/internal/domain/db_model"
 	"finance-sys/internal/httpapi"
 	"finance-sys/internal/llm"
@@ -141,6 +142,11 @@ func Build(ctx context.Context) (*App, error) {
 	notificationService := service.NewNotificationService(db, runtime, statsService, ntfyClient, logger)
 	signalService := service.NewSignalService(db, runtime, statsService, notificationService)
 	bloggerReportService := service.NewBloggerReportService(db, runtime)
+	targetGovernanceService := service.NewTargetGovernanceService(db, runtime, scheduledTasks, documentService, evaluationService, logger)
+	if err := scheduledTasks.RegisterHandler(domain.ScheduledTaskTypeTargetSupplement, targetGovernanceService.HandleSupplementTask); err != nil {
+		_ = dbConnectionClose(db)
+		return nil, err
+	}
 	operationsProbe := service.NewOperationsProbe()
 	operationAlerts := service.NewOperationAlertService(db, scheduledTasks, operationsProbe, ntfyClient, logger)
 	automaticScheduler, err := service.NewAutomaticScheduler(scheduledTasks, marketDataService, evaluationService, externalDocuments, notificationService, operationAlerts, tradingService, runtime, logger)
@@ -157,7 +163,7 @@ func Build(ctx context.Context) (*App, error) {
 		reloader = nacoscfg.NewReloader(loader, runtime, db, logger)
 	}
 
-	httpServer := httpapi.NewServer(db, runtime, documentService, securityService, marketDataService, evaluationService, statsService, tradingService, automaticScheduler, automaticScheduler, operationsService, signalService, bloggerReportService, reloader, logger)
+	httpServer := httpapi.NewServer(db, runtime, documentService, securityService, marketDataService, evaluationService, statsService, tradingService, automaticScheduler, automaticScheduler, operationsService, signalService, bloggerReportService, targetGovernanceService, reloader, logger)
 	logger.Info("bootstrap build completed")
 	return &App{
 		Runtime:           runtime,

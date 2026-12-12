@@ -22,6 +22,9 @@ const (
 	ScheduledTaskTypeEastmoneyDocuments     ScheduledTaskType = 13
 	ScheduledTaskTypeConsensusNotification  ScheduledTaskType = 14
 	ScheduledTaskTypeTopBloggerNotification ScheduledTaskType = 15
+	// ScheduledTaskTypeTargetSupplement supplements the documents of target
+	// names the operator mapped on the target governance page (manual only).
+	ScheduledTaskTypeTargetSupplement ScheduledTaskType = 16
 )
 
 func (t ScheduledTaskType) Valid() bool {
@@ -31,7 +34,7 @@ func (t ScheduledTaskType) Valid() bool {
 		return true
 	case ScheduledTaskTypeTradingPreflight, ScheduledTaskTypeTradingCancelOpen, ScheduledTaskTypeXueqiuDocuments, ScheduledTaskTypeTHSDocuments, ScheduledTaskTypeEastmoneyDocuments:
 		return true
-	case ScheduledTaskTypeConsensusNotification, ScheduledTaskTypeTopBloggerNotification:
+	case ScheduledTaskTypeConsensusNotification, ScheduledTaskTypeTopBloggerNotification, ScheduledTaskTypeTargetSupplement:
 		return true
 	default:
 		return false
@@ -70,6 +73,8 @@ func (t ScheduledTaskType) String() string {
 		return "CONSENSUS_NOTIFICATION"
 	case ScheduledTaskTypeTopBloggerNotification:
 		return "TOP_BLOGGER_NOTIFICATION"
+	case ScheduledTaskTypeTargetSupplement:
+		return "TARGET_SUPPLEMENT"
 	default:
 		return "UNKNOWN_" + strconv.FormatUint(uint64(t), 10)
 	}

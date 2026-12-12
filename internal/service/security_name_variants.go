@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"regexp"
 	"sort"
 	"strings"
@@ -19,7 +20,7 @@ const (
 
 // Every security master refresh regenerates these alias types from scratch, so a
 // short name that stops being unique is withdrawn instead of lingering.
-var generatedSecurityAliasTypes = []string{securityAliasTypeNameVariant, securityAliasTypeShortName, securityAliasTypeSectorShortName}
+var generatedSecurityAliasTypes = []string{securityAliasTypeNameVariant, securityAliasTypeShortName, securityAliasTypeSectorShortName, securityAliasTypeETFConvention}
 
 // foldSecurityName folds full-width letters, digits and brackets so that
 // "京东方Ａ" and "京东方A" compare equal.
@@ -351,13 +352,34 @@ func embeddedCodeNameMatches(residual string, security db_model.SecurityMaster) 
 	if residual == "" {
 		return true
 	}
-	known := strings.ToUpper(foldSecurityName(security.Name) + foldSecurityName(security.FullName))
+	known := strings.ToUpper(foldSecurityName(security.Name) + foldSecurityName(security.FullName) + etfWrittenNameSource(security))
 	for _, r := range strings.ToUpper(residual) {
+		// Investors write ETFs by index and manager (科创芯片50ETF（588750）):
+		// index digits rarely appear in the official name and prove nothing.
+		if security.AssetType == "ETF" && unicode.IsDigit(r) {
+			continue
+		}
 		if !strings.ContainsRune(known, r) {
 			return false
 		}
 	}
 	return true
+}
+
+// etfWrittenNameSource adds an ETF's tracked index and legal name from its
+// etf_basic row: 科创综指ETF汇添富 takes 综指 from the index, not the short name.
+func etfWrittenNameSource(security db_model.SecurityMaster) string {
+	if security.AssetType != "ETF" || len(security.RawJSON) == 0 {
+		return ""
+	}
+	var raw struct {
+		IndexName string `json:"index_name"`
+		CName     string `json:"cname"`
+	}
+	if json.Unmarshal(security.RawJSON, &raw) != nil {
+		return ""
+	}
+	return foldSecurityName(raw.IndexName) + foldSecurityName(raw.CName)
 }
 
 func isExchangeCode(value string) bool {

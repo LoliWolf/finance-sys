@@ -50,6 +50,7 @@ type Server struct {
 	operations         operationsService
 	signals            signalService
 	bloggerReports     bloggerReportService
+	targetGovernance   targetGovernanceService
 	db                 *gorm.DB
 	runtime            *config.Runtime
 	documents          *service.DocumentService
@@ -118,6 +119,7 @@ func NewServer(
 	operations operationsService,
 	signals signalService,
 	bloggerReports bloggerReportService,
+	targetGovernance targetGovernanceService,
 	reloader ConfigReloader,
 	logger *slog.Logger,
 ) *Server {
@@ -143,6 +145,7 @@ func NewServer(
 		operations:         operations,
 		signals:            signals,
 		bloggerReports:     bloggerReports,
+		targetGovernance:   targetGovernance,
 		reloader:           reloader,
 		logger:             logger,
 		bridgeNonces:       make(map[string]time.Time),
@@ -195,6 +198,9 @@ func (s *Server) Router() http.Handler {
 		r.Get("/signals/backtest", s.handleSignalBacktest)
 		r.Get("/admin/blogger-report", s.handleBloggerReport)
 		r.Post("/admin/blogger-report/blacklist", s.handleBloggerBlacklist)
+		r.Get("/admin/target-governance", s.handleTargetGovernance)
+		r.Get("/admin/target-governance/securities", s.handleTargetGovernanceSearch)
+		r.Post("/admin/target-governance/decisions", s.handleTargetGovernanceDecisions)
 		r.Get("/performance/meta", s.handlePerformanceMeta)
 		r.Get("/bloggers/{id}/performance/summary", s.handleBloggerPerformanceSummary)
 		r.Get("/bloggers/{id}/performance/timeseries", s.handleBloggerPerformanceTimeseries)
