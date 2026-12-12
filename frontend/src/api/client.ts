@@ -17,6 +17,8 @@ import type {
   RecommendationPerformanceList,
   SecurityRankingItem,
   SecurityRankingResponse,
+  SignalBacktestResponse,
+  SignalToday,
   TradingDashboard,
 } from './types'
 import type { PageExportSnapshot, PageReportKind } from '../reports/types'
@@ -86,5 +88,7 @@ export const api = {
   evaluationRun: (id: number) => request<EvaluationRun>(`/admin/evaluations/recommendations/runs/${id}`),
   uploadDocument: (form: FormData) => request<Record<string, unknown>>('/documents/upload', { method: 'POST', body: form }),
   operationsOverview: (query: Query = {}) => request<OperationsOverview>(`/admin/operations/overview${queryString(query)}`, { cache: 'no-store' }),
+  signalsToday: () => request<SignalToday>('/signals/today', { cache: 'no-store' }),
+  signalBacktest: (query: Query = {}) => request<SignalBacktestResponse>(`/signals/backtest${queryString(query)}`),
   rerunTaskRun: (id: number) => request<{ task_run_id: number; task_type: number; task_key: string; status: string }>(`/admin/operations/runs/${id}/rerun`, { method: 'POST' }),
 }

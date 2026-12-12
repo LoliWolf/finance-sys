@@ -135,6 +135,7 @@ button { color: inherit; }
 .data-table tbody tr.selected { background: rgba(207,107,77,.09); box-shadow: inset 3px 0 0 var(--terracotta-deep); }
 .persistence-controls { margin: 0 21px 16px; padding: 14px; box-shadow: none; }
 .persistence-controls .field input[type="number"] { width: 96px; }
+.persistence-empty { margin: 0; padding: 4px 21px 20px; font-size: 12px; line-height: 1.7; }
 .rank-number { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 50%; color: var(--ink-soft); background: var(--paper-deep); font-family: Georgia, serif; }
 .rank-number.top { color: #fff8ef; background: var(--terracotta-deep); }
 .identity-cell { display: flex; align-items: center; gap: 10px; }
@@ -551,3 +552,28 @@ button { color: inherit; }
   body.page-report-printing .page-report-table th,
   body.page-report-printing .page-report-table td { white-space: pre-wrap; overflow-wrap: anywhere; padding: 7px 4px; font-size: 8px; }
 }
+
+/* Signal lab */
+.signal-card { border-left: 4px solid var(--terracotta); }
+.signal-card.tone-sent { border-left-color: #52725f; }
+.signal-card.tone-quiet { border-left-color: #b9b0a3; }
+.signal-card.tone-alert { border-left-color: #bd674f; }
+.signal-card h2 { display: flex; align-items: center; gap: 8px; }
+.signal-status { color: var(--ink-soft); font-size: 12px; }
+.signal-card.tone-sent .signal-status { color: #3f5e4b; font-weight: 600; }
+.signal-count { padding: 5px 11px; border-radius: 999px; color: #fff8ef; background: var(--ink); font-family: Georgia, serif; font-size: 13px; }
+.signal-list { margin: 0; padding: 4px 22px 16px 42px; display: grid; gap: 7px; font-size: 13px; }
+.signal-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.signal-list li::marker { color: var(--terracotta-deep); font-family: Georgia, serif; }
+.signal-list.compact { padding: 6px 0 4px 18px; gap: 4px; font-size: 12px; }
+.signal-bloggers { padding: 2px 22px 16px; display: grid; gap: 12px; }
+.signal-bloggers section { padding-bottom: 10px; border-bottom: 1px dashed var(--line); }
+.signal-bloggers section:last-child { border-bottom: 0; }
+.signal-bloggers .muted { display: block; margin-top: 3px; font-size: 11px; }
+.link-button { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.link-button:hover { color: var(--terracotta-deep); }
+.signal-empty, .signal-error { margin: 0; padding: 4px 22px 16px; font-size: 12px; }
+.signal-rules { margin: -8px 0 18px; font-size: 12px; line-height: 1.7; }
+.group-swatch { width: 9px; height: 9px; margin-right: 7px; display: inline-block; border-radius: 3px; vertical-align: 1px; }
+.signal-detail { padding: 0 6px 12px; display: grid; gap: 14px; }
+.signal-detail h3 { margin: 4px 15px 2px; font-size: 13px; }

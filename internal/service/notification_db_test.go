@@ -92,7 +92,7 @@ func TestConsensusDigestPushesEachSymbolOncePerCooldown(t *testing.T) {
 	message := publisher.messages[0]
 	require.Equal(t, "多人共识 · 11月30日", message.Title)
 	require.Equal(t, "notify", message.Topic)
-	require.Equal(t, "http://console.test/securities", message.Click)
+	require.Equal(t, "http://console.test/signals", message.Click, "messages open today's signals")
 	require.Contains(t, message.Message, "1. 宏和科技 603256.SH · 7 位：甲、乙、丙 等")
 	require.Contains(t, message.Message, "2. 光通信模块 BK1136.DC（板块） · 5 位：甲、乙")
 	var deliveries []db_model.NotificationDelivery

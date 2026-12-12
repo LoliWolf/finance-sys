@@ -108,6 +108,29 @@ func (*StockDailyQuoteDML) QueryTradingDates(ctx context.Context, db *gorm.DB, s
 	return dates, nil
 }
 
+// QueryPriceBarsByTSCodesRange is QueryPriceBarsByTSCodeRange for many codes,
+// in trade-date order per code, queried in batches.
+func (*StockDailyQuoteDML) QueryPriceBarsByTSCodesRange(ctx context.Context, db *gorm.DB, tsCodes []string, source string, dateFrom time.Time, dateTo time.Time) ([]db_model.StockDailyQuote, error) {
+	const queryBatchSize = 500
+	models := make([]db_model.StockDailyQuote, 0, len(tsCodes))
+	for start := 0; start < len(tsCodes); start += queryBatchSize {
+		end := min(start+queryBatchSize, len(tsCodes))
+		var batch []db_model.StockDailyQuote
+		err := db.WithContext(ctx).
+			Select("ts_code", "trade_date", "open_price", "high_price", "low_price", "close_price", "pre_close_price").
+			Where("ts_code IN ?", tsCodes[start:end]).
+			Where("source = ?", source).
+			Where("trade_date >= ? AND trade_date <= ?", dateFrom, dateTo).
+			Order("ts_code ASC, trade_date ASC").
+			Find(&batch).Error
+		if err != nil {
+			return nil, err
+		}
+		models = append(models, batch...)
+	}
+	return models, nil
+}
+
 func (*StockDailyQuoteDML) QueryLatestTradeDate(ctx context.Context, db *gorm.DB, source string) (time.Time, error) {
 	var result struct {
 		TradeDate *time.Time

@@ -139,6 +139,7 @@ func Build(ctx context.Context) (*App, error) {
 	statsService := stats.NewService(db, runtime)
 	ntfyClient := ntfy.NewClient()
 	notificationService := service.NewNotificationService(db, runtime, statsService, ntfyClient, logger)
+	signalService := service.NewSignalService(db, runtime, statsService, notificationService)
 	operationsProbe := service.NewOperationsProbe()
 	operationAlerts := service.NewOperationAlertService(db, scheduledTasks, operationsProbe, ntfyClient, logger)
 	automaticScheduler, err := service.NewAutomaticScheduler(scheduledTasks, marketDataService, evaluationService, externalDocuments, notificationService, operationAlerts, tradingService, runtime, logger)
@@ -155,7 +156,7 @@ func Build(ctx context.Context) (*App, error) {
 		reloader = nacoscfg.NewReloader(loader, runtime, db, logger)
 	}
 
-	httpServer := httpapi.NewServer(db, runtime, documentService, securityService, marketDataService, evaluationService, statsService, tradingService, automaticScheduler, automaticScheduler, operationsService, reloader, logger)
+	httpServer := httpapi.NewServer(db, runtime, documentService, securityService, marketDataService, evaluationService, statsService, tradingService, automaticScheduler, automaticScheduler, operationsService, signalService, reloader, logger)
 	logger.Info("bootstrap build completed")
 	return &App{
 		Runtime:           runtime,

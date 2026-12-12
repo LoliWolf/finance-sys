@@ -48,6 +48,7 @@ type Server struct {
 	wireDeskRuns       wireDeskRunEnqueuer
 	notifications      notificationRunner
 	operations         operationsService
+	signals            signalService
 	db                 *gorm.DB
 	runtime            *config.Runtime
 	documents          *service.DocumentService
@@ -114,6 +115,7 @@ func NewServer(
 	wireDeskRuns wireDeskRunEnqueuer,
 	notifications notificationRunner,
 	operations operationsService,
+	signals signalService,
 	reloader ConfigReloader,
 	logger *slog.Logger,
 ) *Server {
@@ -137,6 +139,7 @@ func NewServer(
 		wireDeskRuns:       wireDeskRuns,
 		notifications:      notifications,
 		operations:         operations,
+		signals:            signals,
 		reloader:           reloader,
 		logger:             logger,
 		bridgeNonces:       make(map[string]time.Time),
@@ -185,6 +188,8 @@ func (s *Server) Router() http.Handler {
 		r.Get("/document-reports", s.handleListDocumentReports)
 		r.Get("/bloggers/rankings", s.handleBloggerRankings)
 		r.Get("/bloggers/ranking-persistence", s.handleRankingPersistence)
+		r.Get("/signals/today", s.handleSignalsToday)
+		r.Get("/signals/backtest", s.handleSignalBacktest)
 		r.Get("/performance/meta", s.handlePerformanceMeta)
 		r.Get("/bloggers/{id}/performance/summary", s.handleBloggerPerformanceSummary)
 		r.Get("/bloggers/{id}/performance/timeseries", s.handleBloggerPerformanceTimeseries)

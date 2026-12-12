@@ -51,6 +51,12 @@ func (s *Service) ConsensusCandidates(ctx context.Context, from time.Time, to ti
 	if err != nil {
 		return nil, err
 	}
+	return groupConsensusRows(rows, minBloggers), nil
+}
+
+// groupConsensusRows groups long events, newest first, by symbol and keeps
+// symbols with at least minBloggers distinct bloggers.
+func groupConsensusRows(rows []consensusEventRow, minBloggers int) []ConsensusCandidate {
 	type builder struct {
 		candidate ConsensusCandidate
 		bloggers  map[int64]struct{}
@@ -88,7 +94,7 @@ func (s *Service) ConsensusCandidates(ctx context.Context, from time.Time, to ti
 		}
 		return result[i].TSCode < result[j].TSCode
 	})
-	return result, nil
+	return result
 }
 
 // RecentRecommendation is one recommendation of a tracked blogger. DedupeKey
@@ -126,6 +132,12 @@ func (s *Service) RecentRecommendations(ctx context.Context, bloggerIDs []int64,
 	if err != nil {
 		return nil, err
 	}
+	return dedupeRecentRecommendations(rows), nil
+}
+
+// dedupeRecentRecommendations keeps the newest row of each dedupe key; rows
+// arrive newest first.
+func dedupeRecentRecommendations(rows []RecentRecommendation) []RecentRecommendation {
 	seen := make(map[string]struct{}, len(rows))
 	result := make([]RecentRecommendation, 0, len(rows))
 	for _, row := range rows {
@@ -138,5 +150,5 @@ func (s *Service) RecentRecommendations(ctx context.Context, bloggerIDs []int64,
 		seen[row.DedupeKey] = struct{}{}
 		result = append(result, row)
 	}
-	return result, nil
+	return result
 }
