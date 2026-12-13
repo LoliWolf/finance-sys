@@ -147,7 +147,8 @@ func TestBloggerRatesAsOfCutAtTheEntry(t *testing.T) {
 
 // The same-day difference pairs each bucket's signals with every signal of
 // the same entry session, so a bucket that merely fell on good days gains
-// nothing; the halves must agree for the difference to count as stable.
+// nothing; the halves must agree, over enough signals, for the difference to
+// count as stable.
 func TestSignalBucketStatsPairsSignalsByDay(t *testing.T) {
 	days := weekdays("2026-12-01", 4)
 	var units []*signalUnit
@@ -158,16 +159,18 @@ func TestSignalBucketStatsPairsSignalsByDay(t *testing.T) {
 		}
 		units = append(units, &signalUnit{entry: day, ret: ret, win: ret > 0, price: signalPriceFeatures{VolumeRatio: &ratio}})
 	}
-	// Quiet signals beat the rest by 2 points every day; the first day is a
-	// good day for all of them.
+	// Ten quiet signals a day beat twenty others by 2 points every day; the
+	// first day is a good day for all of them.
 	for index, day := range days {
 		base := -0.01
 		if index == 0 {
 			base = 0.05
 		}
-		add(day, base+0.02, true)
-		add(day, base, false)
-		add(day, base, false)
+		for range 10 {
+			add(day, base+0.02, true)
+			add(day, base, false)
+			add(day, base, false)
+		}
 	}
 	dayMeans := map[time.Time]float64{}
 	for _, day := range days {
@@ -181,7 +184,7 @@ func TestSignalBucketStatsPairsSignalsByDay(t *testing.T) {
 	}
 	buckets := rangeBuckets([]float64{0.8}, []string{"缩量", "放量"}, func(unit *signalUnit) *float64 { return unit.price.VolumeRatio })
 	quiet := signalBucketStats(buckets[0], units, dayMeans, days[2])
-	require.Equal(t, 4, quiet.SignalCount)
+	require.Equal(t, 40, quiet.SignalCount)
 	require.Equal(t, 4, quiet.DayCount)
 	require.InDelta(t, 0.02-0.02/3, *quiet.SameDayDiff, 1e-8)
 	require.InDelta(t, *quiet.SameDayDiff, *quiet.SameDayDiffLower, 1e-8, "the same gap every day")
@@ -193,9 +196,19 @@ func TestSignalBucketStatsPairsSignalsByDay(t *testing.T) {
 	require.Equal(t, 1.0, *quiet.WinRate)
 
 	loud := signalBucketStats(buckets[1], units, dayMeans, days[2])
-	require.Equal(t, 8, loud.SignalCount)
+	require.Equal(t, 80, loud.SignalCount)
 	require.InDelta(t, -0.02/3, *loud.SameDayDiff, 1e-8)
 	require.True(t, loud.Stable)
+
+	// The same gap from one quiet signal a day is too few to call stable.
+	var sample []*signalUnit
+	for index := 0; index < len(units); index += 30 {
+		sample = append(sample, units[index:index+3]...)
+	}
+	few := signalBucketStats(buckets[0], sample, dayMeans, days[2])
+	require.Equal(t, 4, few.SignalCount)
+	require.Greater(t, *few.SameDayDiffLower, 0.0)
+	require.False(t, few.Stable)
 
 	unknown := signalBucketStats(buckets[2], units, dayMeans, days[2])
 	require.Zero(t, unknown.SignalCount)

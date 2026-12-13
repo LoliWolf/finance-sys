@@ -589,7 +589,8 @@ button { color: inherit; }
 .feature-lab-heading > svg { flex: none; margin-top: 4px; padding: 7px; width: 36px; height: 36px; border-radius: 11px; color: #fff8ef; background: linear-gradient(135deg, #a07c1f, var(--terracotta-deep)); }
 .feature-lab-heading h2 { margin: 0; font-family: "Iowan Old Style", "Songti SC", Georgia, serif; font-size: 24px; font-weight: 600; }
 .feature-lab-heading p { max-width: 920px; margin: 6px 0 0; color: var(--ink-soft); font-size: 12px; line-height: 1.75; }
-.feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr)); gap: 18px; }
+/* A bucket table needs about 820px; narrower cards would scroll it sideways. */
+.feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 820px), 1fr)); gap: 18px; }
 .feature-card { animation: ops-rise .45s ease both; }
 .feature-card:nth-child(2) { animation-delay: .04s; }
 .feature-card:nth-child(3) { animation-delay: .08s; }
