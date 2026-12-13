@@ -92,10 +92,15 @@ type SignalFeatureBucket struct {
 	SameDayDiffUpper     *float64 `json:"same_day_diff_upper"`
 	FirstHalfDiff        *float64 `json:"first_half_diff"`
 	SecondHalfDiff       *float64 `json:"second_half_diff"`
-	// Stable marks a same-day difference whose 95% interval excludes zero and
-	// that both halves show with the same sign.
+	// Stable marks a same-day difference whose 95% interval excludes zero,
+	// that both halves show with the same sign, over at least
+	// signalStableMinSignals signals.
 	Stable bool `json:"stable"`
 }
+
+// signalStableMinSignals keeps a handful of odd signals (new listings, say)
+// from passing as a stable difference.
+const signalStableMinSignals = 30
 
 // signalUnit is one symbol bought at one entry session.
 type signalUnit struct {
@@ -449,7 +454,7 @@ func signalFeatureDefs(filter SignalFeatureFilter, units []*signalUnit) []signal
 	if len(recordEdges) == 2 {
 		recordDescription += fmt.Sprintf("三等分线 %.1f%% / %.1f%%。", recordEdges[0]*100, recordEdges[1]*100)
 		ranged := rangeBuckets(recordEdges, []string{"偏低", "居中", "偏高"}, record)
-		// rangeBuckets ends with 未知, which here is 无记录.
+		// rangeBuckets ends with 数据不足, which here is 无记录.
 		recordBuckets = append(recordBuckets, ranged[:len(ranged)-1]...)
 	} else {
 		recordBuckets = append(recordBuckets, signalBucketDef{key: "some", label: "有记录（太少不分档）", match: func(unit *signalUnit) bool { return unit.bloggerRecord != nil }})
@@ -517,7 +522,8 @@ func signalFeatureDefs(filter SignalFeatureFilter, units []*signalUnit) []signal
 }
 
 // rangeBuckets splits a numeric feature at the edges: bucket i holds values
-// in [edges[i-1], edges[i]), and signals the feature cannot price go to 未知.
+// in [edges[i-1], edges[i]), and signals the bars cannot price (new
+// listings, long suspensions) go to 数据不足.
 func rangeBuckets(edges []float64, labels []string, value func(*signalUnit) *float64) []signalBucketDef {
 	buckets := make([]signalBucketDef, 0, len(labels)+1)
 	for index, label := range labels {
@@ -535,7 +541,7 @@ func rangeBuckets(edges []float64, labels []string, value func(*signalUnit) *flo
 			return v != nil && (lower == nil || *v >= *lower) && (upper == nil || *v < *upper)
 		}})
 	}
-	return append(buckets, signalBucketDef{key: "unknown", label: "未知", match: func(unit *signalUnit) bool { return value(unit) == nil }})
+	return append(buckets, signalBucketDef{key: "unknown", label: "数据不足", match: func(unit *signalUnit) bool { return value(unit) == nil }})
 }
 
 // quantileBuckets is rangeBuckets at data-driven edges; without enough
@@ -544,7 +550,7 @@ func quantileBuckets(edges []float64, labels []string, value func(*signalUnit) *
 	if len(edges) != len(labels)-1 {
 		return []signalBucketDef{
 			{key: "all", label: "太少不分档", match: func(unit *signalUnit) bool { return value(unit) != nil }},
-			{key: "unknown", label: "未知", match: func(unit *signalUnit) bool { return value(unit) == nil }},
+			{key: "unknown", label: "数据不足", match: func(unit *signalUnit) bool { return value(unit) == nil }},
 		}
 	}
 	return rangeBuckets(edges, labels, value)
@@ -628,7 +634,7 @@ func signalBucketStats(def signalBucketDef, units []*signalUnit, dayMeans map[ti
 	if bucket.SameDayDiffLower != nil && bucket.FirstHalfDiff != nil && bucket.SecondHalfDiff != nil {
 		positive := *bucket.SameDayDiffLower > 0 && *bucket.FirstHalfDiff > 0 && *bucket.SecondHalfDiff > 0
 		negative := *bucket.SameDayDiffUpper < 0 && *bucket.FirstHalfDiff < 0 && *bucket.SecondHalfDiff < 0
-		bucket.Stable = positive || negative
+		bucket.Stable = bucket.SignalCount >= signalStableMinSignals && (positive || negative)
 	}
 	return bucket
 }

@@ -23,7 +23,7 @@ const featureReport = {
   overall: { ...bucket('all', '全部信号', null), signal_count: 8518, day_count: 16 },
   features: [
     { key: 'volume_ratio', label: '放量倍数', description: '买入前最后一个交易日的成交额 ÷ 再之前 20 个交易日的平均成交额', multi: false,
-      buckets: [bucket('b0', '低于 0.8 倍', 0.011, { upper: 0.8 }), bucket('b1', '0.8~1.2 倍', -0.001, { lower: 0.8, upper: 1.2 }), bucket('unknown', '未知', null)] },
+      buckets: [bucket('b0', '低于 0.8 倍', 0.011, { upper: 0.8 }), bucket('b1', '0.8~1.2 倍', -0.001, { lower: 0.8, upper: 1.2 }), bucket('unknown', '数据不足', null)] },
     { key: 'source', label: '来源', description: '推荐来自哪个订阅台', multi: true, buckets: [bucket('xueqiu', '雪球', -0.007)] },
   ],
 }

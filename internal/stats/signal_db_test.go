@@ -189,7 +189,7 @@ func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
 	require.Equal(t, 1, buckets["stance"]["关注/观察"].SignalCount)
 	require.Equal(t, 2, buckets["stance"]["其他看多"].SignalCount)
 	require.Equal(t, 1, buckets["volume_ratio"]["3 倍以上"].SignalCount, "the last bar before the entry traded 3x")
-	require.Equal(t, 2, buckets["volume_ratio"]["未知"].SignalCount)
+	require.Equal(t, 2, buckets["volume_ratio"]["数据不足"].SignalCount)
 	require.Equal(t, 3, buckets["blogger_record"]["无记录"].SignalCount)
 	require.InDelta(t, 2.0/3, *report.Overall.WinRate, 1e-8)
 
