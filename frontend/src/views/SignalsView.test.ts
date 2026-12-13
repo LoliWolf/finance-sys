@@ -2,7 +2,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SignalsView from './SignalsView.vue'
 
-const mocks = vi.hoisted(() => ({ signalsToday: vi.fn(), signalBacktest: vi.fn(), performanceMeta: vi.fn(), push: vi.fn() }))
+const mocks = vi.hoisted(() => ({ signalsToday: vi.fn(), signalBacktest: vi.fn(), signalFeatures: vi.fn(), performanceMeta: vi.fn(), push: vi.fn() }))
 vi.mock('../api/client', () => ({ api: mocks }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 
@@ -12,6 +12,21 @@ const group = (key: string, label: string, items: ReturnType<typeof item>[]) => 
   key, label, signal_days: 1, item_count: items.length, windows: windows(0.02),
   curve: [{ date: '2026-12-02', equity: 1.01, positions: 1 }], days: [{ date: '2026-12-02', item_count: items.length, sample_count: 1, avg_return_ratio: 0.02, avg_excess_return_ratio: 0.01, items: key === 'pool' ? undefined : items }],
 })
+const bucket = (key: string, label: string, diff: number | null, extra: Record<string, unknown> = {}) => ({
+  key, label, signal_count: 40, day_count: 12, win_count: 22, win_rate: 0.55, win_rate_lower: 0.4, win_rate_upper: 0.69,
+  avg_return_ratio: 0.012, avg_excess_return_ratio: 0.008, same_day_diff: diff, same_day_diff_lower: diff === null ? null : diff - 0.005,
+  same_day_diff_upper: diff === null ? null : diff + 0.005, first_half_diff: diff, second_half_diff: diff, stable: diff !== null && Math.abs(diff) > 0.005, ...extra,
+})
+const featureReport = {
+  date_from: '2026-10-15', date_to: '2026-12-13', window_days: 5, asset_type: 'A_SHARE', benchmark_ts_code: '510300.SH', consensus_lookback_days: 3,
+  first_mention_days: 30, ranking_window_days: 5, ranking_lookback_days: 30, split_date: '2026-11-26',
+  overall: { ...bucket('all', '全部信号', null), signal_count: 8518, day_count: 16 },
+  features: [
+    { key: 'volume_ratio', label: '放量倍数', description: '买入前最后一个交易日的成交额 ÷ 再之前 20 个交易日的平均成交额', multi: false,
+      buckets: [bucket('b0', '低于 0.8 倍', 0.011, { upper: 0.8 }), bucket('b1', '0.8~1.2 倍', -0.001, { lower: 0.8, upper: 1.2 }), bucket('unknown', '未知', null)] },
+    { key: 'source', label: '来源', description: '推荐来自哪个订阅台', multi: true, buckets: [bucket('xueqiu', '雪球', -0.007)] },
+  ],
+}
 
 describe('signal lab', () => {
   const wrappers: VueWrapper[] = []
@@ -31,6 +46,7 @@ describe('signal lab', () => {
       groups: [group('actual_consensus', '实际推送 · 多人共识', [item('600001.SH')]), group('replay_consensus', '规则回放 · 多人共识', [item('600002.SH', 'PENDING')]), group('pool', '同期全部新推荐', [])],
       benchmark_curve: [{ date: '2026-12-02', equity: 1.0, positions: 1 }],
     })
+    mocks.signalFeatures.mockResolvedValue(featureReport)
   })
   afterEach(() => {
     for (const wrapper of wrappers.splice(0)) wrapper.unmount()
@@ -72,5 +88,50 @@ describe('signal lab', () => {
     await wrapper.findAll('.segmented button').find((button) => button.text() === '10 日')?.trigger('click')
     await flushPromises()
     expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ hold_days: 10, top_n: 5, date_from: '2026-11-14', date_to: '2026-12-13' }))
+  })
+
+  it('replays a candidate rule set in the rule bar', async () => {
+    const wrapper = render()
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenCalledWith(expect.objectContaining({ rule_max_volume_ratio: '', rule_first_mention: '', rule_sources: '' }))
+    const bar = wrapper.get('[data-testid="rule-bar"]')
+    expect(bar.find('[data-testid="clear-rule"]').exists()).toBe(false)
+    await bar.findAll('.segmented button').find((button) => button.text() === '0.8 倍')?.trigger('click')
+    await bar.findAll('.segmented button').find((button) => button.text() === '雪球')?.trigger('click')
+    await bar.get('input[type="checkbox"]').setValue(true)
+    mocks.signalBacktest.mockResolvedValueOnce({
+      ...(await mocks.signalBacktest.mock.results[0].value),
+      params: { ...(await mocks.signalBacktest.mock.results[0].value).params, first_mention_days: 30, rule: { max_volume_ratio: 0.8, first_mention_only: true, sources: ['xueqiu'] } },
+    })
+    await wrapper.get('[data-testid="run-backtest"]').trigger('click')
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ rule_max_volume_ratio: 0.8, rule_first_mention: true, rule_sources: 'xueqiu', rule_max_pre_return_5d: '' }))
+    expect(wrapper.text()).toContain('候选规则：放量低于 0.8 倍，首次提及（此前 30 天无人推荐），来源为雪球')
+
+    await wrapper.get('[data-testid="clear-rule"]').trigger('click')
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ rule_max_volume_ratio: '', rule_first_mention: '', rule_sources: '' }))
+  })
+
+  it('buckets the signals by feature and seeds the rule from a bucket', async () => {
+    const wrapper = render()
+    await flushPromises()
+    expect(mocks.signalFeatures).toHaveBeenCalledWith(expect.objectContaining({ window_days: 5, asset_type: 'A_SHARE', date_from: '' }))
+    const panel = wrapper.get('[data-testid="signal-features"]')
+    expect(panel.get('[data-testid="feature-overview"]').text()).toContain('8518 个信号')
+    const volume = panel.get('[data-testid="feature-volume_ratio"]')
+    expect(volume.text()).toContain('低于 0.8 倍')
+    expect(volume.text()).toContain('+1.10%')
+    expect(volume.text()).toContain('稳定')
+    expect(volume.text()).toContain('天数太少')
+    expect(panel.get('[data-testid="feature-source"]').text()).toContain('可重叠')
+
+    await volume.findAll('.rule-seed').find((button) => button.text() === '放量低于 0.8 倍')?.trigger('click')
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ rule_max_volume_ratio: 0.8 }))
+
+    await panel.findAll('.segmented button').find((button) => button.text() === '港股')?.trigger('click')
+    await flushPromises()
+    expect(mocks.signalFeatures).toHaveBeenLastCalledWith(expect.objectContaining({ asset_type: 'HK_STOCK', date_from: '2026-10-15', date_to: '2026-12-13' }))
   })
 })

@@ -101,6 +101,37 @@ func (*StockDailyQuoteDML) QueryDateBounds(ctx context.Context, db *gorm.DB, tsC
 	return result, nil
 }
 
+// DailyChange is one session's close, its ex-rights reference close and its
+// turnover, enough to chain returns across corporate actions.
+type DailyChange struct {
+	TSCode        string    `gorm:"column:ts_code"`
+	TradeDate     time.Time `gorm:"column:trade_date"`
+	ClosePrice    float64   `gorm:"column:close_price"`
+	PreClosePrice float64   `gorm:"column:pre_close_price"`
+	Amount        float64   `gorm:"column:amount"`
+}
+
+// QueryDailyChangesByTSCodesRange returns the sessions of many codes in
+// trade-date order per code, queried in batches.
+func (*StockDailyQuoteDML) QueryDailyChangesByTSCodesRange(ctx context.Context, db *gorm.DB, tsCodes []string, source string, dateFrom time.Time, dateTo time.Time) ([]DailyChange, error) {
+	const queryBatchSize = 500
+	var result []DailyChange
+	for start := 0; start < len(tsCodes); start += queryBatchSize {
+		var rows []DailyChange
+		err := db.WithContext(ctx).
+			Model(&db_model.StockDailyQuote{}).
+			Select("ts_code", "trade_date", "close_price", "pre_close_price", "amount").
+			Where("source = ? AND ts_code IN ? AND trade_date >= ? AND trade_date <= ?", source, tsCodes[start:min(start+queryBatchSize, len(tsCodes))], dateFrom, dateTo).
+			Order("ts_code ASC, trade_date ASC").
+			Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, rows...)
+	}
+	return result, nil
+}
+
 // QueryPriceBarsByTSCodeRange returns only the daily OHLC and ex-rights
 // reference close in trade-date order. Evaluation loads whole histories, so it
 // must not carry the raw Tushare payload of every row.

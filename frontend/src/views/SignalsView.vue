@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChartLine, Radar, RefreshCw, Trophy, UsersRound } from 'lucide-vue-next'
+import { ChartLine, Funnel, Radar, RefreshCw, Trophy, UsersRound } from 'lucide-vue-next'
 import { api, type Query } from '../api/client'
 import { loadPerformanceMeta, useBenchmarkChoice } from '../api/performanceMeta'
-import type { NotificationItem, PerformanceMeta, SignalBacktestResponse, SignalGroupReport, SignalToday, SignalTodayEntry, SignalWindowStats } from '../api/types'
+import type { NotificationItem, PerformanceMeta, SignalBacktestResponse, SignalGroupReport, SignalRule, SignalSourceKey, SignalToday, SignalTodayEntry, SignalWindowStats } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
 import PageHeader from '../components/PageHeader.vue'
+import SignalFeaturePanel from '../components/SignalFeaturePanel.vue'
 import StatePanel from '../components/StatePanel.vue'
 import { formatNumber, formatPercent, returnTone } from '../utils/format'
 
@@ -28,6 +29,21 @@ const holdDays = ref(5)
 const topN = ref(0)
 const rankingLookback = ref(0)
 const minBloggers = ref<number | ''>('')
+// The candidate rule; null and empty values leave a condition off.
+const preReturnPresets = [0.1, 0.2, 0.35]
+const volumePresets = [0.8, 1.2, 2]
+const sourceOptions: { key: SignalSourceKey; label: string }[] = [
+  { key: 'ths', label: '同花顺' },
+  { key: 'eastmoney', label: '东方财富' },
+  { key: 'xueqiu', label: '雪球' },
+  { key: 'openlist', label: 'OpenList' },
+  { key: 'manual', label: '手动上传' },
+]
+const rulePreReturn = ref<number | null>(null)
+const ruleVolume = ref<number | null>(null)
+const ruleMaxBloggers = ref<number | ''>('')
+const ruleFirstMention = ref(false)
+const ruleSources = ref<SignalSourceKey[]>([])
 const backtest = ref<SignalBacktestResponse | null>(null)
 const backtestError = ref('')
 const backtestLoading = ref(false)
@@ -55,6 +71,8 @@ async function loadBacktest() {
   const query: Query = {
     date_from: dateFrom.value, date_to: dateTo.value, hold_days: holdDays.value, benchmark: benchmark.value,
     top_n: topN.value || '', ranking_lookback_days: rankingLookback.value || '', min_bloggers: minBloggers.value,
+    rule_max_pre_return_5d: rulePreReturn.value ?? '', rule_max_volume_ratio: ruleVolume.value ?? '', rule_max_bloggers: ruleMaxBloggers.value || '',
+    rule_first_mention: ruleFirstMention.value || '', rule_sources: ruleSources.value.join(','),
   }
   try {
     const response = await api.signalBacktest(query)
@@ -69,6 +87,43 @@ async function loadBacktest() {
   } finally {
     if (version === backtestVersion) backtestLoading.value = false
   }
+}
+
+const ruleActive = computed(() => rulePreReturn.value !== null || ruleVolume.value !== null || Boolean(ruleMaxBloggers.value) || ruleFirstMention.value || ruleSources.value.length > 0)
+
+function clearRule() {
+  rulePreReturn.value = null
+  ruleVolume.value = null
+  ruleMaxBloggers.value = ''
+  ruleFirstMention.value = false
+  ruleSources.value = []
+}
+
+function toggleSource(key: SignalSourceKey) {
+  ruleSources.value = ruleSources.value.includes(key) ? ruleSources.value.filter((item) => item !== key) : [...ruleSources.value, key]
+}
+
+// A feature bucket seeds one condition of the rule; the others stay.
+async function applyRule(rule: SignalRule) {
+  if (rule.max_pre_return_5d !== undefined) rulePreReturn.value = rule.max_pre_return_5d
+  if (rule.max_volume_ratio !== undefined) ruleVolume.value = rule.max_volume_ratio
+  if (rule.max_bloggers !== undefined) ruleMaxBloggers.value = rule.max_bloggers
+  if (rule.first_mention_only) ruleFirstMention.value = true
+  if (rule.sources) ruleSources.value = [...rule.sources]
+  await loadBacktest()
+  await nextTick()
+  document.querySelector('[data-testid="signal-summary"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+}
+
+function ruleText(rule: SignalRule | undefined, firstMentionDays: number) {
+  if (!rule) return ''
+  const parts: string[] = []
+  if (rule.max_pre_return_5d !== undefined) parts.push(`买入前 5 日涨幅低于 ${formatPercent(rule.max_pre_return_5d, 0)}`)
+  if (rule.max_volume_ratio !== undefined) parts.push(`放量低于 ${rule.max_volume_ratio} 倍`)
+  if (rule.max_bloggers) parts.push(`近期推荐人数不超过 ${rule.max_bloggers} 位`)
+  if (rule.first_mention_only) parts.push(`首次提及（此前 ${firstMentionDays} 天无人推荐）`)
+  if (rule.sources?.length) parts.push(`来源为${rule.sources.map((key) => sourceOptions.find((option) => option.key === key)?.label || key).join('或')}`)
+  return parts.join('，')
 }
 
 onMounted(async () => {
@@ -112,9 +167,13 @@ const groupStyles: Record<SignalGroupReport['key'], { color: string; dashed: boo
   replay_consensus: { color: '#d99a7f', dashed: true },
   replay_top_blogger: { color: '#8fa7bf', dashed: true },
   pool: { color: '#8a8278', dashed: false },
+  rule_consensus: { color: '#5c8a3c', dashed: false },
+  rule_top_blogger: { color: '#2f8586', dashed: false },
+  rule_pool: { color: '#c0962a', dashed: false },
 }
 const windowStats = (group: SignalGroupReport, window: number): SignalWindowStats | undefined => group.windows.find((item) => item.window_days === window)
-const detailGroups = computed(() => (backtest.value?.groups || []).filter((group) => group.key !== 'pool'))
+// The pools are summarized, not listed one by one.
+const detailGroups = computed(() => (backtest.value?.groups || []).filter((group) => group.key !== 'pool' && group.key !== 'rule_pool'))
 const dates = computed(() => {
   const set = new Set<string>()
   for (const group of backtest.value?.groups || []) for (const day of group.days) set.add(day.date)
@@ -125,7 +184,9 @@ const selectedDetails = computed(() => detailGroups.value.map((group) => ({ grou
 const rules = computed(() => {
   const params = backtest.value?.params
   if (!params) return ''
-  return `多人共识：近 ${params.consensus_lookback_days} 天至少 ${params.min_bloggers} 位博主看多、冷却 ${params.cooldown_days} 天，${params.consensus_time} 推送；高胜率博主：近 ${params.ranking_lookback_days} 天文章的 ${params.ranking_window_days} 日文章胜率前 ${params.top_n} 位（至少 ${params.min_article_count} 篇），推送其近 ${params.recommendation_lookback_days} 天新推荐，${params.top_blogger_time} 推送。`
+  const digests = `多人共识：近 ${params.consensus_lookback_days} 天至少 ${params.min_bloggers} 位博主看多、冷却 ${params.cooldown_days} 天，${params.consensus_time} 推送；高胜率博主：近 ${params.ranking_lookback_days} 天文章的 ${params.ranking_window_days} 日文章胜率前 ${params.top_n} 位（至少 ${params.min_article_count} 篇），推送其近 ${params.recommendation_lookback_days} 天新推荐，${params.top_blogger_time} 推送。`
+  const rule = ruleText(params.rule, params.first_mention_days)
+  return rule ? `${digests}候选规则：${rule}，只用推送当时已知的数据判断。` : digests
 })
 
 const axisStyle = { axisLine: { lineStyle: { color: '#d9d0c3' } }, axisLabel: { color: '#756d63', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(68,55,43,.08)' } } }
@@ -218,6 +279,25 @@ const equityOption = computed(() => {
       <button class="button primary" type="button" :disabled="backtestLoading" data-testid="run-backtest" @click="loadBacktest"><Radar :size="16" :class="{ spin: backtestLoading }" />运行回测</button>
     </section>
 
+    <section class="filter-bar rule-bar" :class="{ active: ruleActive }" data-testid="rule-bar">
+      <div class="rule-bar-title"><Funnel :size="16" /><strong>候选规则</strong><small class="muted">只用推送当时已知的数据，筛回放推送和全部新推荐；设了才多出三组对比。</small></div>
+      <div class="field">
+        <label>买入前 5 日涨幅低于</label>
+        <div class="segmented"><button type="button" :class="{ active: rulePreReturn === null }" @click="rulePreReturn = null">不限</button><button v-for="value in preReturnPresets" :key="value" type="button" :class="{ active: rulePreReturn === value }" @click="rulePreReturn = value">{{ formatPercent(value, 0) }}</button></div>
+      </div>
+      <div class="field">
+        <label>放量倍数低于</label>
+        <div class="segmented"><button type="button" :class="{ active: ruleVolume === null }" @click="ruleVolume = null">不限</button><button v-for="value in volumePresets" :key="value" type="button" :class="{ active: ruleVolume === value }" @click="ruleVolume = value">{{ value }} 倍</button></div>
+      </div>
+      <div class="field"><label>推荐人数不超过</label><input v-model.number="ruleMaxBloggers" type="number" min="1" max="1000" placeholder="不限" /></div>
+      <label class="check-field"><input v-model="ruleFirstMention" type="checkbox" />只要首次提及</label>
+      <div class="field">
+        <label>来源（任一）</label>
+        <div class="segmented"><button v-for="option in sourceOptions" :key="option.key" type="button" :class="{ active: ruleSources.includes(option.key) }" @click="toggleSource(option.key)">{{ option.label }}</button></div>
+      </div>
+      <button v-if="ruleActive" class="button" type="button" data-testid="clear-rule" @click="clearRule(); loadBacktest()">清除规则</button>
+    </section>
+
     <p v-if="backtestError" class="error-banner">{{ backtestError }}</p>
     <template v-if="backtest">
       <p class="muted signal-rules">{{ rules }} 行情截至 {{ backtest.latest_session }}，超额对比 {{ benchmarkName }}；窗口未走完的计为“未到期”，停牌或缺行情的计为“缺行情”，都不进胜率和收益。</p>
@@ -287,5 +367,7 @@ const equityOption = computed(() => {
       </section>
     </template>
     <StatePanel v-else-if="!backtestError" :loading="true" />
+
+    <SignalFeaturePanel @apply-rule="applyRule" />
   </div>
 </template>

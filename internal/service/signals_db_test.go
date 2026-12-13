@@ -56,6 +56,7 @@ func signalServiceFixture(t *testing.T) (*SignalService, *gorm.DB, *time.Time) {
 			status TEXT NOT NULL DEFAULT 'QUEUED', scheduled_at DATETIME NOT NULL, input_json BLOB NOT NULL, output_json BLOB, error_message TEXT NOT NULL DEFAULT '',
 			worker_id TEXT NOT NULL DEFAULT '', attempt_count INTEGER NOT NULL DEFAULT 0, started_at DATETIME, finished_at DATETIME, config_version INTEGER NOT NULL,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(task_type, task_key))`,
+		`CREATE TABLE external_document_ingestions(id INTEGER PRIMARY KEY, source_type INTEGER, document_id INTEGER)`,
 	} {
 		require.NoError(t, db.Exec(ddl).Error)
 	}
@@ -74,6 +75,7 @@ func signalServiceFixture(t *testing.T) (*SignalService, *gorm.DB, *time.Time) {
 			quoteID++
 		}
 	}
+	exec(`ALTER TABLE stock_daily_quotes ADD COLUMN amount REAL NOT NULL DEFAULT 0`)
 	// arrive is the Asia/Shanghai wall clock the database keeps for documents.
 	arrive := func(value string) time.Time {
 		parsed, err := time.Parse("2006-01-02 15:04", value)
@@ -185,6 +187,59 @@ func TestSignalBacktestReplaysTheRulesPointInTime(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidSignalRequest)
 	_, err = service.Backtest(context.Background(), SignalBacktestRequest{TopN: 99})
 	require.ErrorIs(t, err, ErrInvalidSignalRequest)
+	_, hasRule := groupsByKey(response)[SignalGroupRulePool]
+	require.False(t, hasRule, "no candidate rule, no rule groups")
+	require.Nil(t, response.Params.Rule)
+}
+
+func groupsByKey(response *SignalBacktestResponse) map[string]stats.SignalGroupReport {
+	result := map[string]stats.SignalGroupReport{}
+	for _, group := range response.Groups {
+		result[group.Key] = group
+	}
+	return result
+}
+
+// A candidate rule cuts the replayed digests and the pool on the data as it
+// stood at each push: 600002's third blogger arrived after the 12-02 push.
+func TestSignalBacktestCutsTheReplayWithTheCandidateRule(t *testing.T) {
+	service, _, _ := signalServiceFixture(t)
+	from, to := signalDate("2026-12-02"), signalDate("2026-12-03")
+	response, err := service.Backtest(context.Background(), SignalBacktestRequest{DateFrom: &from, DateTo: &to, HoldDays: 1, Rule: stats.SignalRule{MaxBloggers: 2}})
+	require.NoError(t, err)
+	require.Equal(t, &stats.SignalRule{MaxBloggers: 2}, response.Params.Rule)
+	require.Equal(t, 30, response.Params.FirstMentionDays)
+	groups := groupsByKey(response)
+	require.Empty(t, daySymbols(groups[SignalGroupRuleConsensus]), "both consensus picks had three bloggers when pushed")
+	require.Equal(t, map[string][]string{"2026-12-02": {"600003.SH"}}, daySymbols(groups[SignalGroupRuleTopBlogger]))
+	pool := groups[SignalGroupRulePool]
+	require.Equal(t, 3, pool.ItemCount, "600002 and 600003 on 12-02, only 600003 on 12-03")
+	require.Equal(t, 6, groups[SignalGroupPool].ItemCount, "the pool itself is untouched")
+	require.Equal(t, SignalGroupRulePool, response.Groups[len(response.Groups)-1].Key)
+
+	_, err = service.Backtest(context.Background(), SignalBacktestRequest{DateFrom: &from, DateTo: &to, Rule: stats.SignalRule{Sources: []string{"weibo"}}})
+	require.ErrorIs(t, err, stats.ErrInvalidFilter)
+}
+
+func TestSignalFeaturesCheckTheRequest(t *testing.T) {
+	service, _, _ := signalServiceFixture(t)
+	report, err := service.Features(context.Background(), SignalFeatureRequest{WindowDays: 1})
+	require.NoError(t, err)
+	require.Equal(t, "2026-10-05", report.DateFrom, "60 days up to today")
+	require.Equal(t, "2026-12-03", report.DateTo)
+	require.Equal(t, "A_SHARE", report.AssetType)
+	require.Equal(t, 3, report.ConsensusLookbackDays)
+	require.Equal(t, 30, report.FirstMentionDays)
+	require.Equal(t, 1, report.RankingWindowDays)
+	require.Equal(t, 2, report.Overall.SignalCount, "four 600009 calls bought at two sessions")
+
+	_, err = service.Features(context.Background(), SignalFeatureRequest{WindowDays: 7})
+	require.ErrorIs(t, err, ErrInvalidSignalRequest)
+	from := signalDate("2026-01-01")
+	_, err = service.Features(context.Background(), SignalFeatureRequest{DateFrom: &from})
+	require.ErrorIs(t, err, ErrInvalidSignalRequest)
+	_, err = service.Features(context.Background(), SignalFeatureRequest{AssetType: "bond"})
+	require.ErrorIs(t, err, stats.ErrInvalidFilter)
 }
 
 func TestSignalTodayPreviewsUntilTheDigestGoesOut(t *testing.T) {

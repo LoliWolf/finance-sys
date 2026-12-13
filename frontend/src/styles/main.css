@@ -577,6 +577,42 @@ button { color: inherit; }
 .group-swatch { width: 9px; height: 9px; margin-right: 7px; display: inline-block; border-radius: 3px; vertical-align: 1px; }
 .signal-detail { padding: 0 6px 12px; display: grid; gap: 14px; }
 .signal-detail h3 { margin: 4px 15px 2px; font-size: 13px; }
+.rule-bar { margin-top: -10px; border-style: dashed; background: rgba(240,234,223,.45); box-shadow: none; }
+.rule-bar.active { border-style: solid; border-color: rgba(192,150,42,.55); background: rgba(192,150,42,.07); }
+.rule-bar-title { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; font-size: 13px; }
+.rule-bar-title svg { color: #a07c1f; }
+.rule-bar-title small { font-size: 11px; }
+
+/* Signal feature buckets */
+.feature-lab { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line-strong); }
+.feature-lab-heading { margin-bottom: 18px; display: flex; align-items: flex-start; gap: 14px; }
+.feature-lab-heading > svg { flex: none; margin-top: 4px; padding: 7px; width: 36px; height: 36px; border-radius: 11px; color: #fff8ef; background: linear-gradient(135deg, #a07c1f, var(--terracotta-deep)); }
+.feature-lab-heading h2 { margin: 0; font-family: "Iowan Old Style", "Songti SC", Georgia, serif; font-size: 24px; font-weight: 600; }
+.feature-lab-heading p { max-width: 920px; margin: 6px 0 0; color: var(--ink-soft); font-size: 12px; line-height: 1.75; }
+.feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr)); gap: 18px; }
+.feature-card { animation: ops-rise .45s ease both; }
+.feature-card:nth-child(2) { animation-delay: .04s; }
+.feature-card:nth-child(3) { animation-delay: .08s; }
+.feature-card:nth-child(4) { animation-delay: .12s; }
+.feature-card:nth-child(n+5) { animation-delay: .16s; }
+.feature-card .panel-header { min-height: 0; padding: 15px 19px; }
+.feature-card h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.feature-card .panel-header p { line-height: 1.6; white-space: normal; }
+.feature-table td { padding: 10px 13px; }
+.feature-table th { padding: 10px 13px; }
+.feature-table tr.is-stable td { background: rgba(192,150,42,.07); }
+.multi-chip { padding: 2px 8px; border-radius: 999px; background: var(--paper-deep); color: var(--ink-soft); font-size: 10px; font-weight: 600; }
+.stable-chip { margin-left: 7px; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; color: #fff8ef; background: #8c857c; }
+.stable-chip.positive { background: var(--positive); }
+.stable-chip.negative { background: var(--negative); }
+.diff-cell small { display: block; margin-top: 4px; }
+.diff-bar { position: relative; width: 132px; height: 12px; }
+.diff-axis { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--line-strong); }
+.diff-whisker { position: absolute; top: 5px; height: 2px; border-radius: 2px; background: rgba(56,48,39,.28); }
+.diff-fill { position: absolute; top: 2px; height: 8px; border-radius: 3px; background: #a69f95; }
+.diff-fill.positive { background: var(--positive); }
+.diff-fill.negative { background: var(--negative); }
+.rule-seed { font-size: 11px; font-weight: 600; white-space: nowrap; }
 
 /* Blogger report */
 .desk-strip { margin: -8px 0 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; }
