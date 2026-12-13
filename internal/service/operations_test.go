@@ -224,3 +224,32 @@ func TestLLMPoolStatsReportInUseSlots(t *testing.T) {
 	release()
 	require.Equal(t, PoolStats{Capacity: 2}, pools.LLMStats())
 }
+
+func TestWaitForIdleLLMYieldsToWaitingRequests(t *testing.T) {
+	pools, err := NewProcessingPools(1, 1)
+	require.NoError(t, err)
+	held, err := pools.AcquireLLM(context.Background())
+	require.NoError(t, err)
+
+	blocked, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, pools.WaitForIdleLLM(blocked, 5*time.Millisecond), context.DeadlineExceeded, "no free slot")
+
+	// A foreground request queues behind the held slot and takes it on release.
+	taken := make(chan func(), 1)
+	go func() {
+		release, err := pools.AcquireLLM(context.Background())
+		if err == nil {
+			taken <- release
+		}
+	}()
+	require.Eventually(t, func() bool { return pools.LLMStats().Waiting == 1 }, time.Second, time.Millisecond)
+	held()
+	foreground := <-taken
+	stillBusy, cancelBusy := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancelBusy()
+	require.Error(t, pools.WaitForIdleLLM(stillBusy, 5*time.Millisecond), "the freed slot went to the waiting request")
+
+	foreground()
+	require.NoError(t, pools.WaitForIdleLLM(context.Background(), 5*time.Millisecond))
+}

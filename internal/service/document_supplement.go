@@ -82,6 +82,12 @@ func (s *DocumentService) SupplementParsedDocument(ctx context.Context, id int64
 	return s.runDocumentSupplement(ctx, job)
 }
 
+// WaitForIdleAnalysisSlot blocks until a document analysis could start
+// without taking a slot that scheduled work is waiting for.
+func (s *DocumentService) WaitForIdleAnalysisSlot(ctx context.Context) error {
+	return s.processing.WaitForIdleLLM(ctx, time.Second)
+}
+
 func (s *DocumentService) prepareDocumentSupplement(ctx context.Context, id int64, requestedDate *time.Time) (*documentSupplement, error) {
 	model, err := dal.Documents.QueryMetadataByID(ctx, s.db, id)
 	if err != nil {

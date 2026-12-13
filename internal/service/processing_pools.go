@@ -47,6 +47,28 @@ func (p *ProcessingPools) LLMStats() PoolStats {
 	return p.llm.stats()
 }
 
+// WaitForIdleLLM returns once the LLM pool has a free slot and no request is
+// waiting for one, polling every interval. Background work calls it before
+// each item so it only fills spare capacity: a slot it frees goes to whoever
+// already waits, not to its own next item.
+func (p *ProcessingPools) WaitForIdleLLM(ctx context.Context, interval time.Duration) error {
+	if p == nil || p.llm == nil {
+		return ctx.Err()
+	}
+	for {
+		if stats := p.llm.stats(); stats.Waiting == 0 && stats.InUse < stats.Capacity {
+			return nil
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+	}
+}
+
 func NewProcessingPools(ocrMaxConcurrency int, llmMaxConcurrency int) (*ProcessingPools, error) {
 	ocr, err := newConcurrencyPool("ocr", ocrMaxConcurrency)
 	if err != nil {

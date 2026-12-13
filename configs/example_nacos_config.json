@@ -62,7 +62,8 @@
   "processing": {
     "ocr_max_concurrency": 2,
     "llm_max_concurrency": 20,
-    "llm_max_qps": 4
+    "llm_max_qps": 4,
+    "supplement_concurrency": 2
   },
   "document": {
     "api_upload_enabled": true,
