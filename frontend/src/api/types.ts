@@ -1009,13 +1009,25 @@ export interface SignalDayStats {
 }
 
 export interface SignalGroupReport {
-  key: 'actual_consensus' | 'actual_top_blogger' | 'replay_consensus' | 'replay_top_blogger' | 'pool'
+  key: 'actual_consensus' | 'actual_top_blogger' | 'replay_consensus' | 'replay_top_blogger' | 'pool' | 'rule_consensus' | 'rule_top_blogger' | 'rule_pool'
   label: string
   signal_days: number
   item_count: number
   windows: SignalWindowStats[]
   curve: SignalCurvePoint[]
   days: SignalDayStats[]
+}
+
+export type SignalSourceKey = 'ths' | 'eastmoney' | 'xueqiu' | 'openlist' | 'manual'
+
+// A candidate rule: a signal passes only when every set condition holds on
+// what was known as it went out.
+export interface SignalRule {
+  max_pre_return_5d?: number
+  max_volume_ratio?: number
+  max_bloggers?: number
+  first_mention_only?: boolean
+  sources?: SignalSourceKey[]
 }
 
 export interface SignalBacktestParams {
@@ -1032,6 +1044,8 @@ export interface SignalBacktestParams {
   cooldown_days: number
   consensus_time: string
   top_blogger_time: string
+  first_mention_days: number
+  rule?: SignalRule
 }
 
 export interface SignalBacktestResponse {
@@ -1042,6 +1056,55 @@ export interface SignalBacktestResponse {
   windows: number[]
   groups: SignalGroupReport[]
   benchmark_curve: SignalCurvePoint[]
+}
+
+export type SignalFeatureAssetType = 'A_SHARE' | 'ETF' | 'SECTOR' | 'HK_STOCK'
+
+// One bucket against every signal. same_day_diff pairs the bucket with all
+// signals bought the same session; the pooled averages also carry which days
+// the bucket happened to fall on.
+export interface SignalFeatureBucket {
+  key: string
+  label: string
+  lower?: number
+  upper?: number
+  signal_count: number
+  day_count: number
+  win_count: number
+  win_rate: number | null
+  win_rate_lower: number | null
+  win_rate_upper: number | null
+  avg_return_ratio: number | null
+  avg_excess_return_ratio: number | null
+  same_day_diff: number | null
+  same_day_diff_lower: number | null
+  same_day_diff_upper: number | null
+  first_half_diff: number | null
+  second_half_diff: number | null
+  stable: boolean
+}
+
+export interface SignalFeature {
+  key: string
+  label: string
+  description: string
+  multi: boolean
+  buckets: SignalFeatureBucket[]
+}
+
+export interface SignalFeatureReport {
+  date_from: string
+  date_to: string
+  window_days: number
+  asset_type: SignalFeatureAssetType
+  benchmark_ts_code: string
+  consensus_lookback_days: number
+  first_mention_days: number
+  ranking_window_days: number
+  ranking_lookback_days: number
+  split_date: string
+  overall: SignalFeatureBucket
+  features: SignalFeature[]
 }
 
 export type BloggerReportSource = 'ths' | 'eastmoney' | 'xueqiu' | 'openlist'

@@ -25,8 +25,18 @@ const (
 	SignalGroupReplayConsensus  = "replay_consensus"
 	SignalGroupReplayTopBlogger = "replay_top_blogger"
 	SignalGroupPool             = "pool"
+	// The candidate rule's groups filter the replayed digests and the pool.
+	SignalGroupRuleConsensus  = "rule_consensus"
+	SignalGroupRuleTopBlogger = "rule_top_blogger"
+	SignalGroupRulePool       = "rule_pool"
 
 	maxSignalBacktestDays = 120
+	// signalFirstMentionDays is the span before the consensus look-back in
+	// which nobody may have recommended a symbol for it to be a first mention.
+	signalFirstMentionDays = 30
+	// The feature report covers 60 days by default and at most 180.
+	defaultSignalFeatureDays = 60
+	maxSignalFeatureDays     = 180
 )
 
 var signalBacktestWindows = []int{1, 3, 5, 10}
@@ -37,6 +47,8 @@ var ErrInvalidSignalRequest = errors.New("invalid signal request")
 type signalStats interface {
 	LoadSignalHistory(ctx context.Context, from time.Time, to time.Time, windowDays int) (*stats.SignalHistory, error)
 	SignalOutcomes(ctx context.Context, positions []stats.SignalPosition, groups []stats.SignalGroup, windows []int, holdDays int, benchmark string) (*stats.SignalOutcomeReport, error)
+	FilterSignalPositions(ctx context.Context, history *stats.SignalHistory, positions []stats.SignalPosition, rule stats.SignalRule, lookbackDays int, firstMentionDays int) ([]stats.SignalPosition, error)
+	SignalFeatures(ctx context.Context, filter stats.SignalFeatureFilter) (*stats.SignalFeatureReport, error)
 }
 
 // SignalService backs the signal page: today's digests and how pushed and
@@ -54,7 +66,8 @@ func NewSignalService(db *gorm.DB, runtime *config.Runtime, statsService signalS
 }
 
 // SignalBacktestRequest overrides the digest rules for the replay; zero
-// values keep the configured rules.
+// values keep the configured rules. An active Rule adds groups that keep
+// only the replayed and pool signals it passes.
 type SignalBacktestRequest struct {
 	DateFrom            *time.Time
 	DateTo              *time.Time
@@ -63,6 +76,7 @@ type SignalBacktestRequest struct {
 	TopN                int
 	RankingLookbackDays int
 	MinBloggers         int
+	Rule                stats.SignalRule
 }
 
 type SignalBacktestParams struct {
@@ -79,6 +93,9 @@ type SignalBacktestParams struct {
 	CooldownDays               int    `json:"cooldown_days"`
 	ConsensusTime              string `json:"consensus_time"`
 	TopBloggerTime             string `json:"top_blogger_time"`
+	FirstMentionDays           int    `json:"first_mention_days"`
+	// Rule echoes the candidate rule; nil when none was set.
+	Rule *stats.SignalRule `json:"rule,omitempty"`
 }
 
 type SignalBacktestResponse struct {
@@ -89,7 +106,9 @@ type SignalBacktestResponse struct {
 // Backtest compares, over one range of days, what the digests actually
 // pushed, what the current rules would have pushed from the data available
 // at push time (a replay), and every symbol newly recommended over the same
-// lookback (the pool the digests choose from).
+// lookback (the pool the digests choose from). A candidate rule adds the
+// replayed digests and the pool cut to the signals it passes, judged on the
+// same point-in-time data.
 func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequest) (*SignalBacktestResponse, error) {
 	cfg := s.runtime.Config()
 	if cfg == nil {
@@ -145,12 +164,25 @@ func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequ
 	case hold < 1 || hold > 20:
 		return nil, fmt.Errorf("%w: hold_days must be between 1 and 20", ErrInvalidSignalRequest)
 	}
+	if err := request.Rule.Validate(); err != nil {
+		return nil, err
+	}
 
 	positions, err := s.actualPositions(ctx, from, to, location)
 	if err != nil {
 		return nil, err
 	}
-	replayed, err := s.replayPositions(ctx, &replay, from, to, location)
+	warmUp := max(consensus.CooldownDays, top.RecommendationLookbackDays)
+	lookback := max(top.RankingLookbackDays, top.RecommendationLookbackDays, consensus.LookbackDays)
+	historyFrom := from.AddDate(0, 0, -(warmUp + lookback))
+	if request.Rule.FirstMentionOnly {
+		historyFrom = minDate(historyFrom, from.AddDate(0, 0, -(consensus.LookbackDays+signalFirstMentionDays)))
+	}
+	history, err := s.stats.LoadSignalHistory(ctx, historyFrom, to, top.WindowDays)
+	if err != nil {
+		return nil, err
+	}
+	replayed, err := s.replayPositions(ctx, &replay, history, from, to, location)
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +193,20 @@ func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequ
 		{Key: SignalGroupReplayConsensus, Label: "规则回放 · 多人共识"},
 		{Key: SignalGroupReplayTopBlogger, Label: "规则回放 · 高胜率博主"},
 		{Key: SignalGroupPool, Label: "同期全部新推荐"},
+	}
+	var rule *stats.SignalRule
+	if request.Rule.Active() {
+		ruled, err := s.ruledPositions(ctx, history, replayed, request.Rule, consensus.LookbackDays)
+		if err != nil {
+			return nil, err
+		}
+		positions = append(positions, ruled...)
+		groups = append(groups,
+			stats.SignalGroup{Key: SignalGroupRuleConsensus, Label: "候选规则 · 多人共识"},
+			stats.SignalGroup{Key: SignalGroupRuleTopBlogger, Label: "候选规则 · 高胜率博主"},
+			stats.SignalGroup{Key: SignalGroupRulePool, Label: "候选规则 · 全部新推荐"},
+		)
+		rule = &request.Rule
 	}
 	report, err := s.stats.SignalOutcomes(ctx, positions, groups, signalBacktestWindows, hold, request.Benchmark)
 	if err != nil {
@@ -173,11 +219,113 @@ func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequ
 			TopN: top.TopN, RankingLookbackDays: top.RankingLookbackDays, RankingWindowDays: top.WindowDays, MinArticleCount: top.MinArticleCount,
 			RecommendationLookbackDays: top.RecommendationLookbackDays, MinBloggers: consensus.MinBloggers,
 			ConsensusLookbackDays: consensus.LookbackDays, CooldownDays: consensus.CooldownDays,
-			ConsensusTime:  fmt.Sprintf("%02d:%02d", schedule.ConsensusNotification.Hour, schedule.ConsensusNotification.Minute),
-			TopBloggerTime: fmt.Sprintf("%02d:%02d", schedule.TopBloggerNotification.Hour, schedule.TopBloggerNotification.Minute),
+			ConsensusTime:    fmt.Sprintf("%02d:%02d", schedule.ConsensusNotification.Hour, schedule.ConsensusNotification.Minute),
+			TopBloggerTime:   fmt.Sprintf("%02d:%02d", schedule.TopBloggerNotification.Hour, schedule.TopBloggerNotification.Minute),
+			FirstMentionDays: signalFirstMentionDays, Rule: rule,
 		},
 		SignalOutcomeReport: report,
 	}, nil
+}
+
+// ruledPositions keeps the replayed digests' and the pool's positions the
+// rule passes, moved to the rule's groups.
+func (s *SignalService) ruledPositions(ctx context.Context, history *stats.SignalHistory, replayed []stats.SignalPosition, rule stats.SignalRule, lookbackDays int) ([]stats.SignalPosition, error) {
+	kept, err := s.stats.FilterSignalPositions(ctx, history, replayed, rule, lookbackDays, signalFirstMentionDays)
+	if err != nil {
+		return nil, err
+	}
+	groups := map[string]string{
+		SignalGroupReplayConsensus:  SignalGroupRuleConsensus,
+		SignalGroupReplayTopBlogger: SignalGroupRuleTopBlogger,
+		SignalGroupPool:             SignalGroupRulePool,
+	}
+	ruled := make([]stats.SignalPosition, 0, len(kept))
+	for _, position := range kept {
+		group, ok := groups[position.Group]
+		if !ok {
+			return nil, fmt.Errorf("signal rule kept a position of unexpected group %q", position.Group)
+		}
+		position.Group = group
+		ruled = append(ruled, position)
+	}
+	return ruled, nil
+}
+
+func minDate(left time.Time, right time.Time) time.Time {
+	if right.Before(left) {
+		return right
+	}
+	return left
+}
+
+// SignalFeatureRequest picks the recommendations the feature report buckets;
+// zero values take the defaults: the last 60 days, the 5-day window and A
+// shares.
+type SignalFeatureRequest struct {
+	DateFrom   *time.Time
+	DateTo     *time.Time
+	WindowDays int
+	AssetType  string
+}
+
+// Features buckets recent signals by what was known before they could be
+// bought and shows which buckets beat every signal of the same days. The
+// consensus look-back and blogger ranking follow the digests' configuration.
+func (s *SignalService) Features(ctx context.Context, request SignalFeatureRequest) (*stats.SignalFeatureReport, error) {
+	cfg := s.runtime.Config()
+	if cfg == nil {
+		return nil, fmt.Errorf("config runtime unavailable")
+	}
+	location, err := time.LoadLocation(cfg.Meta.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("load signal timezone %q: %w", cfg.Meta.Timezone, err)
+	}
+	today := calendarDate(s.now().In(location))
+	to := today
+	if request.DateTo != nil {
+		to = calendarDate(*request.DateTo)
+	}
+	if to.After(today) {
+		to = today
+	}
+	from := to.AddDate(0, 0, -(defaultSignalFeatureDays - 1))
+	if request.DateFrom != nil {
+		from = calendarDate(*request.DateFrom)
+	}
+	window := request.WindowDays
+	if window == 0 {
+		window = 5
+	}
+	assetType := strings.ToUpper(strings.TrimSpace(request.AssetType))
+	if assetType == "" {
+		assetType = "A_SHARE"
+	}
+	switch {
+	case from.After(to):
+		return nil, fmt.Errorf("%w: date_from must not be after date_to", ErrInvalidSignalRequest)
+	case int(to.Sub(from).Hours()/24) >= maxSignalFeatureDays:
+		return nil, fmt.Errorf("%w: at most %d days per feature report", ErrInvalidSignalRequest, maxSignalFeatureDays)
+	case !containsInt(signalBacktestWindows, window):
+		return nil, fmt.Errorf("%w: window_days must be one of %v", ErrInvalidSignalRequest, signalBacktestWindows)
+	}
+	consensus, top := cfg.Notifications.Consensus, cfg.Notifications.TopBloggers
+	if consensus.LookbackDays < 1 || top.WindowDays < 1 || top.RankingLookbackDays < 1 {
+		return nil, fmt.Errorf("notifications.consensus.lookback_days and notifications.top_bloggers window and ranking look-back must be configured for signal features")
+	}
+	return s.stats.SignalFeatures(ctx, stats.SignalFeatureFilter{
+		DateFrom: from, DateTo: to, WindowDays: window, AssetType: assetType,
+		ConsensusLookbackDays: consensus.LookbackDays, FirstMentionDays: signalFirstMentionDays,
+		RankingWindowDays: top.WindowDays, RankingLookbackDays: top.RankingLookbackDays,
+	})
+}
+
+func containsInt(values []int, target int) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 // actualPositions reads the delivery ledger: each kind's distinct symbols of
@@ -243,15 +391,11 @@ func (s *SignalService) securityNames(ctx context.Context, codes []string) (map[
 
 // replayPositions runs the production digest code day by day on the data as
 // it stood at each push time, with its own delivery ledger. A warm-up before
-// the range fills the cooldown and dedupe memory as a live run would have.
-func (s *SignalService) replayPositions(ctx context.Context, cfg *config.Config, from time.Time, to time.Time, location *time.Location) ([]stats.SignalPosition, error) {
+// the range fills the cooldown and dedupe memory as a live run would have, so
+// the history must start the warm-up plus the digests' look-backs before it.
+func (s *SignalService) replayPositions(ctx context.Context, cfg *config.Config, history *stats.SignalHistory, from time.Time, to time.Time, location *time.Location) ([]stats.SignalPosition, error) {
 	top, consensus := cfg.Notifications.TopBloggers, cfg.Notifications.Consensus
 	warmUp := max(consensus.CooldownDays, top.RecommendationLookbackDays)
-	lookback := max(top.RankingLookbackDays, top.RecommendationLookbackDays, consensus.LookbackDays)
-	history, err := s.stats.LoadSignalHistory(ctx, from.AddDate(0, 0, -(warmUp+lookback)), to, top.WindowDays)
-	if err != nil {
-		return nil, err
-	}
 	ledger := &memoryDeliveryLedger{deliveries: map[string]map[string]time.Time{}}
 	replica := &NotificationService{db: s.db, ledger: ledger}
 	schedule := cfg.Scheduler

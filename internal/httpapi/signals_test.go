@@ -1,0 +1,69 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"finance-sys/internal/service"
+	"finance-sys/internal/stats"
+
+	"github.com/stretchr/testify/require"
+)
+
+type fakeSignalService struct {
+	backtest service.SignalBacktestRequest
+	features service.SignalFeatureRequest
+}
+
+func (f *fakeSignalService) Today(context.Context) (*service.SignalToday, error) {
+	return &service.SignalToday{}, nil
+}
+
+func (f *fakeSignalService) Backtest(_ context.Context, request service.SignalBacktestRequest) (*service.SignalBacktestResponse, error) {
+	f.backtest = request
+	return &service.SignalBacktestResponse{SignalOutcomeReport: &stats.SignalOutcomeReport{}}, nil
+}
+
+func (f *fakeSignalService) Features(_ context.Context, request service.SignalFeatureRequest) (*stats.SignalFeatureReport, error) {
+	f.features = request
+	return &stats.SignalFeatureReport{}, nil
+}
+
+func TestSignalBacktestReadsTheCandidateRule(t *testing.T) {
+	fake := &fakeSignalService{}
+	s := &Server{signals: fake}
+	recorder := httptest.NewRecorder()
+	s.handleSignalBacktest(recorder, httptest.NewRequest(http.MethodGet, "/signals/backtest?hold_days=5&rule_max_pre_return_5d=0.2&rule_max_volume_ratio=0.8&rule_max_bloggers=4&rule_first_mention=true&rule_sources=THS,%20xueqiu,", nil))
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	rule := fake.backtest.Rule
+	require.InDelta(t, 0.2, *rule.MaxPreReturn5D, 1e-12)
+	require.InDelta(t, 0.8, *rule.MaxVolumeRatio, 1e-12)
+	require.Equal(t, 4, rule.MaxBloggers)
+	require.True(t, rule.FirstMentionOnly)
+	require.Equal(t, []string{"ths", "xueqiu"}, rule.Sources)
+	require.Equal(t, 5, fake.backtest.HoldDays)
+
+	for _, query := range []string{"rule_first_mention=maybe", "rule_max_volume_ratio=lots", "rule_max_bloggers=x"} {
+		recorder = httptest.NewRecorder()
+		s.handleSignalBacktest(recorder, httptest.NewRequest(http.MethodGet, "/signals/backtest?"+query, nil))
+		require.Equal(t, http.StatusBadRequest, recorder.Code, query)
+	}
+}
+
+func TestSignalFeaturesReadsItsFilter(t *testing.T) {
+	fake := &fakeSignalService{}
+	s := &Server{signals: fake}
+	recorder := httptest.NewRecorder()
+	s.handleSignalFeatures(recorder, httptest.NewRequest(http.MethodGet, "/signals/features?date_from=2026-11-01&date_to=2026-12-10&window_days=3&asset_type=ETF", nil))
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Equal(t, "2026-11-01", fake.features.DateFrom.Format("2006-01-02"))
+	require.Equal(t, "2026-12-10", fake.features.DateTo.Format("2006-01-02"))
+	require.Equal(t, 3, fake.features.WindowDays)
+	require.Equal(t, "ETF", fake.features.AssetType)
+
+	recorder = httptest.NewRecorder()
+	s.handleSignalFeatures(recorder, httptest.NewRequest(http.MethodGet, "/signals/features?date_from=12-01", nil))
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+}

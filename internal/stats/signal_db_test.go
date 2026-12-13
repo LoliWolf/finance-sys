@@ -21,6 +21,8 @@ func signalFixture(t *testing.T) *Service {
 	for _, ddl := range []string{
 		`ALTER TABLE recommendation_events ADD COLUMN dedupe_key TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE recommendation_events ADD COLUMN created_at DATETIME`,
+		`ALTER TABLE stock_daily_quotes ADD COLUMN amount REAL NOT NULL DEFAULT 0`,
+		`CREATE TABLE external_document_ingestions(id INTEGER PRIMARY KEY, source_type INTEGER, document_id INTEGER)`,
 	} {
 		require.NoError(t, s.db.Exec(ddl).Error)
 	}
@@ -98,6 +100,160 @@ func insertQuote(t *testing.T, s *Service, id int, code string, date string, ope
 	t.Helper()
 	require.NoError(t, s.db.Exec(`INSERT INTO stock_daily_quotes(id,ts_code,source,trade_date,open_price,close_price,high_price,low_price,volume,pct_chg,pre_close_price) VALUES(?,?,?,?,?,?,?,?,0,0,?)`,
 		id, code, "TUSHARE", day(date), open, close, close, open, preClose).Error)
+}
+
+// insertTurnoverRun stores one bar per weekday of a code, rising 1% a day
+// on a turnover of 100, ending on the last date with the given turnover.
+func insertTurnoverRun(t *testing.T, s *Service, firstID int, code string, last string, sessions int, lastAmount float64) {
+	t.Helper()
+	var days []time.Time
+	for current := day(last); len(days) < sessions; current = current.AddDate(0, 0, -1) {
+		if current.Weekday() != time.Saturday && current.Weekday() != time.Sunday {
+			days = append([]time.Time{current}, days...)
+		}
+	}
+	price := 10.0
+	for index, session := range days {
+		amount := 100.0
+		if index == len(days)-1 {
+			amount = lastAmount
+		}
+		require.NoError(t, s.db.Exec(`INSERT INTO stock_daily_quotes(id,ts_code,source,trade_date,open_price,close_price,high_price,low_price,volume,pct_chg,pre_close_price,amount) VALUES(?,?,?,?,?,?,?,?,0,0,?,?)`,
+			firstID+index, code, "TUSHARE", session, price, price*1.01, price*1.01, price, price, amount).Error)
+		price *= 1.01
+	}
+}
+
+// A signal is one symbol bought at one session, however many bloggers and
+// sources recommended it; each feature buckets it by what was known before.
+func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
+	s := signalFixture(t)
+	require.NoError(t, s.db.Exec(`INSERT INTO bloggers VALUES(1,'甲','甲',''),(2,'乙','乙',''),(3,'丙','丙','')`).Error)
+	require.NoError(t, s.db.Exec(`INSERT INTO security_master VALUES('600001.SH','一号',''),('600002.SH','二号',''),('600003.SH','三号','')`).Error)
+	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions VALUES(1,3,1),(2,2,2),(5,4,5)`).Error)
+	for _, event := range []struct {
+		id, blogger          int
+		symbol, date, thesis string
+	}{
+		{1, 1, "600001", "2026-12-02", "作者实际买入"},
+		{2, 2, "600001", "2026-12-02", "属于关注性质"},
+		{3, 3, "600002", "2026-12-02", "光储条目推荐标的"},
+		// 600002 was recommended a month earlier, inside the first-mention span.
+		{4, 1, "600002", "2026-11-05", "观点"},
+		{5, 2, "600003", "2026-12-03", "观点"},
+	} {
+		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_events(id,blogger_id,source_document_id,symbol,asset_type,market,direction,recommend_date,thesis,status,reference_price,confidence,dedupe_key,created_at) VALUES(?,?,?,?,'A_SHARE','SH','LONG',?,?,'ACTIVE',10,0.8,?,?)`,
+			event.id, event.blogger, event.id, event.symbol, day(event.date), event.thesis, "k"+string(rune('0'+event.id)), day(event.date)).Error)
+	}
+	for _, metric := range []struct {
+		id                  int
+		symbol, date, entry string
+		ret                 float64
+	}{
+		{1, "600001.SH", "2026-12-02", "2026-12-03", 0.03},
+		{2, "600001.SH", "2026-12-02", "2026-12-03", 0.03},
+		{3, "600002.SH", "2026-12-02", "2026-12-03", -0.01},
+		{5, "600003.SH", "2026-12-03", "2026-12-04", 0.02},
+	} {
+		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_event_window_metrics(id,recommendation_event_id,blogger_id,security_master_id,ts_code,symbol,security_name,asset_type,market,industry,sector_type,direction,recommend_date,window_days,status,reason_code,reason_message,quote_source,calc_version,entry_date,exit_date,direction_return_ratio,excess_return_ratio,win_flag)
+			VALUES(?,?,0,1,?,?,'','STOCK','SH','','','LONG',?,1,'READY','','','TUSHARE','v4',?,?,?,?,?)`, metric.id, metric.id, metric.symbol, metric.symbol, day(metric.date), day(metric.entry), day(metric.entry), metric.ret, metric.ret-0.001, metric.ret > 0).Error)
+	}
+	insertTurnoverRun(t, s, 1000, "600001.SH", "2026-12-02", 22, 300)
+
+	report, err := s.SignalFeatures(context.Background(), SignalFeatureFilter{DateFrom: day("2026-12-01"), DateTo: day("2026-12-05"), WindowDays: 1, AssetType: "A_SHARE",
+		ConsensusLookbackDays: 3, FirstMentionDays: 30, RankingWindowDays: 5, RankingLookbackDays: 30})
+	require.NoError(t, err)
+	require.Equal(t, "510300.SH", report.BenchmarkTSCode)
+	require.Equal(t, 3, report.Overall.SignalCount, "600001 counts once for its two bloggers")
+	require.Equal(t, 2, report.Overall.DayCount)
+	require.Equal(t, "2026-12-04", report.SplitDate)
+	require.Nil(t, report.Overall.SameDayDiff)
+
+	buckets := map[string]map[string]SignalFeatureBucket{}
+	for _, feature := range report.Features {
+		buckets[feature.Key] = map[string]SignalFeatureBucket{}
+		for _, bucket := range feature.Buckets {
+			buckets[feature.Key][bucket.Label] = bucket
+		}
+	}
+	two := buckets["consensus"]["2 位"]
+	require.Equal(t, 1, two.SignalCount)
+	require.InDelta(t, 0.02, *two.SameDayDiff, 1e-8, "0.03 against the session's mean of 0.01")
+	require.Equal(t, 2, buckets["consensus"]["1 位"].SignalCount)
+	require.Equal(t, 2, buckets["first_mention"]["首次提及"].SignalCount)
+	require.Equal(t, 1, buckets["first_mention"]["此前有人推荐过"].SignalCount)
+	for label, count := range map[string]int{"同花顺": 1, "雪球": 1, "东方财富": 1, "手动上传": 1} {
+		require.Equal(t, count, buckets["source"][label].SignalCount, label)
+	}
+	require.Equal(t, 1, buckets["stance"]["实盘买入/加仓"].SignalCount)
+	require.Equal(t, 1, buckets["stance"]["关注/观察"].SignalCount)
+	require.Equal(t, 2, buckets["stance"]["其他看多"].SignalCount)
+	require.Equal(t, 1, buckets["volume_ratio"]["3 倍以上"].SignalCount, "the last bar before the entry traded 3x")
+	require.Equal(t, 2, buckets["volume_ratio"]["未知"].SignalCount)
+	require.Equal(t, 3, buckets["blogger_record"]["无记录"].SignalCount)
+	require.InDelta(t, 2.0/3, *report.Overall.WinRate, 1e-8)
+
+	_, err = s.SignalFeatures(context.Background(), SignalFeatureFilter{DateFrom: day("2026-12-01"), DateTo: day("2026-12-05"), WindowDays: 1, AssetType: "BOND",
+		ConsensusLookbackDays: 3, FirstMentionDays: 30, RankingWindowDays: 5, RankingLookbackDays: 30})
+	require.ErrorIs(t, err, ErrInvalidFilter)
+}
+
+// A candidate rule judges each position by the recommendations that existed
+// when it went out and the bars before the session it is bought in.
+func TestFilterSignalPositionsJudgesWhatExisted(t *testing.T) {
+	s := signalFixture(t)
+	require.NoError(t, s.db.Exec(`INSERT INTO bloggers VALUES(1,'甲','甲',''),(2,'乙','乙',''),(3,'丙','丙','')`).Error)
+	require.NoError(t, s.db.Exec(`INSERT INTO security_master VALUES('600001.SH','一号',''),('600002.SH','二号','')`).Error)
+	// Only blogger 3's document came through the Xueqiu desk.
+	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions VALUES(1,2,3)`).Error)
+	for _, event := range []struct {
+		id, blogger    int
+		symbol, date   string
+		createdAt      string
+		sourceDocument int
+	}{
+		{1, 1, "600001", "2026-12-01", "2026-12-01 20:00:00", 1},
+		{2, 2, "600001", "2026-12-01", "2026-12-01 20:00:00", 2},
+		// Analysed after the 12-02 push.
+		{3, 3, "600001", "2026-12-02", "2026-12-02 10:00:00", 3},
+		{4, 1, "600002", "2026-11-10", "2026-11-10 20:00:00", 4},
+		{5, 2, "600002", "2026-12-01", "2026-12-01 20:00:00", 5},
+	} {
+		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_events(id,blogger_id,source_document_id,symbol,asset_type,market,direction,recommend_date,thesis,status,reference_price,confidence,dedupe_key,created_at) VALUES(?,?,?,?,'A_SHARE','SH','LONG',?,'观点','ACTIVE',10,0.8,?,?)`,
+			event.id, event.blogger, event.sourceDocument, event.symbol, day(event.date), "k"+string(rune('0'+event.id)), event.createdAt).Error)
+	}
+	// 600001 traded 3x its usual turnover on 12-01 and a third of it on 12-02.
+	insertTurnoverRun(t, s, 1000, "600001.SH", "2026-12-01", 22, 300)
+	require.NoError(t, s.db.Exec(`INSERT INTO stock_daily_quotes(id,ts_code,source,trade_date,open_price,close_price,high_price,low_price,volume,pct_chg,pre_close_price,amount) VALUES(2000,'600001.SH','TUSHARE',?,13,13,13,13,0,0,13,33)`, day("2026-12-02")).Error)
+
+	ctx := context.Background()
+	history, err := s.LoadSignalHistory(ctx, day("2026-10-25"), day("2026-12-05"), 1)
+	require.NoError(t, err)
+	china := config.ChinaLocation
+	positions := []SignalPosition{
+		{Group: "pool", Day: day("2026-12-02"), SentAt: time.Date(2026, 12, 2, 8, 30, 0, 0, china), TSCode: "600001.SH"},
+		{Group: "pool", Day: day("2026-12-03"), SentAt: time.Date(2026, 12, 3, 8, 30, 0, 0, china), TSCode: "600001.SH"},
+		{Group: "pool", Day: day("2026-12-02"), SentAt: time.Date(2026, 12, 2, 8, 30, 0, 0, china), TSCode: "600002.SH"},
+	}
+	keep := func(rule SignalRule) []string {
+		t.Helper()
+		kept, err := s.FilterSignalPositions(ctx, history, positions, rule, 3, 30)
+		require.NoError(t, err)
+		result := []string{}
+		for _, position := range kept {
+			result = append(result, position.Day.Format("01-02")+" "+position.TSCode)
+		}
+		return result
+	}
+	require.Equal(t, []string{"12-02 600001.SH", "12-02 600002.SH"}, keep(SignalRule{MaxBloggers: 2}), "the third blogger came after the 12-02 push")
+	require.Equal(t, []string{"12-03 600001.SH"}, keep(SignalRule{Sources: []string{"xueqiu"}}))
+	require.Equal(t, []string{"12-02 600001.SH", "12-03 600001.SH"}, keep(SignalRule{FirstMentionOnly: true}), "600002 was recommended on 11-10")
+	capVolume := 2.0
+	require.Equal(t, []string{"12-03 600001.SH"}, keep(SignalRule{MaxVolumeRatio: &capVolume}), "bought on 12-02 after the 3x day; 600002 has no bars")
+	require.Len(t, keep(SignalRule{}), 3)
+	bad := 0.0
+	_, err = s.FilterSignalPositions(ctx, history, positions, SignalRule{MaxVolumeRatio: &bad}, 3, 30)
+	require.ErrorIs(t, err, ErrInvalidFilter)
 }
 
 func TestSignalOutcomesBuyAtTheNextOpen(t *testing.T) {

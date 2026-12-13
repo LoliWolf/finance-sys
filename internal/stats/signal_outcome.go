@@ -199,10 +199,7 @@ type signalPricer struct {
 // entryIndex is the first session whose open comes after sentAt; len(sessions)
 // when that session has no quotes yet.
 func (p signalPricer) entryIndex(sentAt time.Time) int {
-	day := time.Date(sentAt.Year(), sentAt.Month(), sentAt.Day(), 0, 0, 0, 0, time.UTC)
-	if sentAt.Hour()*60+sentAt.Minute() >= marketOpenMinute {
-		day = day.AddDate(0, 0, 1)
-	}
+	day := signalEntryDay(sentAt)
 	return sort.Search(len(p.sessions), func(i int) bool { return !p.sessions[i].Before(day) })
 }
 

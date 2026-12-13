@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 type signalService interface {
 	Today(context.Context) (*service.SignalToday, error)
 	Backtest(context.Context, service.SignalBacktestRequest) (*service.SignalBacktestResponse, error)
+	Features(context.Context, service.SignalFeatureRequest) (*stats.SignalFeatureReport, error)
 }
 
 // handleSignalsToday shows today's digests: pushed, or previewed until they go out.
@@ -33,8 +35,11 @@ func (s *Server) handleSignalsToday(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSignalBacktest takes date_from/date_to (signal days), hold_days,
-// benchmark, and the replay overrides top_n, ranking_lookback_days and
-// min_bloggers; omitted values keep the configured rules.
+// benchmark, the replay overrides top_n, ranking_lookback_days and
+// min_bloggers (omitted values keep the configured rules), and a candidate
+// rule: rule_max_pre_return_5d and rule_max_volume_ratio (ratios),
+// rule_max_bloggers, rule_first_mention (true/1) and rule_sources (comma
+// separated source keys).
 func (s *Server) handleSignalBacktest(w http.ResponseWriter, r *http.Request) {
 	if s.signals == nil {
 		writeError(w, http.StatusNotImplemented, errors.New("signals are not available"))
@@ -42,25 +47,42 @@ func (s *Server) handleSignalBacktest(w http.ResponseWriter, r *http.Request) {
 	}
 	values := r.URL.Query()
 	request := service.SignalBacktestRequest{Benchmark: strings.ToUpper(strings.TrimSpace(values.Get("benchmark")))}
-	for name, target := range map[string]**time.Time{"date_from": &request.DateFrom, "date_to": &request.DateTo} {
-		raw := strings.TrimSpace(values.Get(name))
-		if raw == "" {
-			continue
-		}
-		value, err := time.Parse(time.DateOnly, raw)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid %s %q, expected YYYY-MM-DD", name, raw))
-			return
-		}
-		*target = &value
+	if err := parseSignalDates(r, &request.DateFrom, &request.DateTo); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
 	}
-	for name, target := range map[string]*int{"hold_days": &request.HoldDays, "top_n": &request.TopN, "ranking_lookback_days": &request.RankingLookbackDays, "min_bloggers": &request.MinBloggers} {
+	for name, target := range map[string]*int{"hold_days": &request.HoldDays, "top_n": &request.TopN, "ranking_lookback_days": &request.RankingLookbackDays, "min_bloggers": &request.MinBloggers, "rule_max_bloggers": &request.Rule.MaxBloggers} {
 		value, err := queryInt(r, name, 0)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
 		*target = value
+	}
+	for name, target := range map[string]**float64{"rule_max_pre_return_5d": &request.Rule.MaxPreReturn5D, "rule_max_volume_ratio": &request.Rule.MaxVolumeRatio} {
+		raw := strings.TrimSpace(values.Get(name))
+		if raw == "" {
+			continue
+		}
+		value, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid %s %q", name, raw))
+			return
+		}
+		*target = &value
+	}
+	switch raw := strings.ToLower(strings.TrimSpace(values.Get("rule_first_mention"))); raw {
+	case "", "0", "false":
+	case "1", "true":
+		request.Rule.FirstMentionOnly = true
+	default:
+		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid rule_first_mention %q, expected true or false", raw))
+		return
+	}
+	for _, source := range strings.Split(values.Get("rule_sources"), ",") {
+		if source = strings.ToLower(strings.TrimSpace(source)); source != "" {
+			request.Rule.Sources = append(request.Rule.Sources, source)
+		}
 	}
 	response, err := s.signals.Backtest(r.Context(), request)
 	if errors.Is(err, service.ErrInvalidSignalRequest) || errors.Is(err, stats.ErrInvalidFilter) {
@@ -72,4 +94,51 @@ func (s *Server) handleSignalBacktest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+// handleSignalFeatures takes date_from/date_to (recommend dates),
+// window_days and asset_type; omitted values take the last 60 days, the
+// 5-day window and A shares.
+func (s *Server) handleSignalFeatures(w http.ResponseWriter, r *http.Request) {
+	if s.signals == nil {
+		writeError(w, http.StatusNotImplemented, errors.New("signals are not available"))
+		return
+	}
+	request := service.SignalFeatureRequest{AssetType: strings.TrimSpace(r.URL.Query().Get("asset_type"))}
+	if err := parseSignalDates(r, &request.DateFrom, &request.DateTo); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	window, err := queryInt(r, "window_days", 0)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	request.WindowDays = window
+	response, err := s.signals.Features(r.Context(), request)
+	if errors.Is(err, service.ErrInvalidSignalRequest) || errors.Is(err, stats.ErrInvalidFilter) {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+// parseSignalDates reads the optional date_from and date_to (YYYY-MM-DD).
+func parseSignalDates(r *http.Request, from **time.Time, to **time.Time) error {
+	for name, target := range map[string]**time.Time{"date_from": from, "date_to": to} {
+		raw := strings.TrimSpace(r.URL.Query().Get(name))
+		if raw == "" {
+			continue
+		}
+		value, err := time.Parse(time.DateOnly, raw)
+		if err != nil {
+			return fmt.Errorf("invalid %s %q, expected YYYY-MM-DD", name, raw)
+		}
+		*target = &value
+	}
+	return nil
 }
