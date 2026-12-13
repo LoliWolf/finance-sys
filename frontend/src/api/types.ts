@@ -1016,6 +1016,18 @@ export interface SignalGroupReport {
   windows: SignalWindowStats[]
   curve: SignalCurvePoint[]
   days: SignalDayStats[]
+  // A group cut from another (a candidate rule's) names it and compares with
+  // it day by day, one entry per window.
+  base_key?: string
+  versus?: SignalVersusStats[]
+}
+
+export interface SignalVersusStats {
+  window_days: number
+  day_count: number
+  avg_diff: number | null
+  diff_lower: number | null
+  diff_upper: number | null
 }
 
 export type SignalSourceKey = 'ths' | 'eastmoney' | 'xueqiu' | 'openlist' | 'manual'
@@ -1056,6 +1068,36 @@ export interface SignalBacktestResponse {
   windows: number[]
   groups: SignalGroupReport[]
   benchmark_curve: SignalCurvePoint[]
+}
+
+export type SignalCandidateStatus = 'NOT_STARTED' | 'COLLECTING' | 'AHEAD' | 'BEHIND' | 'EVEN'
+
+// A pre-registered candidate rule's record since its freeze day; the groups
+// are absent until that day comes.
+export interface SignalCandidate {
+  key: string
+  label: string
+  base: 'pool' | 'consensus' | 'top_blogger'
+  base_label: string
+  frozen_from: string
+  date_from?: string
+  date_to?: string
+  rule: SignalRule
+  status: SignalCandidateStatus
+  signal_days: number
+  versus?: SignalVersusStats
+  candidate?: Omit<SignalGroupReport, 'key'> & { key: string }
+  base_group?: Omit<SignalGroupReport, 'key'> & { key: string }
+}
+
+export interface SignalCandidateReport {
+  date: string
+  window_days: number
+  min_signal_days: number
+  first_mention_days: number
+  benchmark_ts_code?: string
+  latest_session?: string
+  candidates: SignalCandidate[]
 }
 
 export type SignalFeatureAssetType = 'A_SHARE' | 'ETF' | 'SECTOR' | 'HK_STOCK'

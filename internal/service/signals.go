@@ -41,6 +41,14 @@ const (
 
 var signalBacktestWindows = []int{1, 3, 5, 10}
 
+var signalGroupLabels = map[string]string{
+	SignalGroupActualConsensus:  "实际推送 · 多人共识",
+	SignalGroupActualTopBlogger: "实际推送 · 高胜率博主",
+	SignalGroupReplayConsensus:  "规则回放 · 多人共识",
+	SignalGroupReplayTopBlogger: "规则回放 · 高胜率博主",
+	SignalGroupPool:             "同期全部新推荐",
+}
+
 // ErrInvalidSignalRequest marks a backtest request the caller can fix.
 var ErrInvalidSignalRequest = errors.New("invalid signal request")
 
@@ -131,9 +139,8 @@ func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequ
 	if to.After(today) {
 		to = today
 	}
-	replay := *cfg
+	replay := replayConfig(cfg)
 	top, consensus := &replay.Notifications.TopBloggers, &replay.Notifications.Consensus
-	top.Enabled, consensus.Enabled = true, true
 	for _, override := range []struct {
 		name     string
 		value    int
@@ -172,13 +179,7 @@ func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequ
 	if err != nil {
 		return nil, err
 	}
-	warmUp := max(consensus.CooldownDays, top.RecommendationLookbackDays)
-	lookback := max(top.RankingLookbackDays, top.RecommendationLookbackDays, consensus.LookbackDays)
-	historyFrom := from.AddDate(0, 0, -(warmUp + lookback))
-	if request.Rule.FirstMentionOnly {
-		historyFrom = minDate(historyFrom, from.AddDate(0, 0, -(consensus.LookbackDays+signalFirstMentionDays)))
-	}
-	history, err := s.stats.LoadSignalHistory(ctx, historyFrom, to, top.WindowDays)
+	history, err := s.loadReplayHistory(ctx, &replay, from, to, request.Rule.FirstMentionOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -188,11 +189,11 @@ func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequ
 	}
 	positions = append(positions, replayed...)
 	groups := []stats.SignalGroup{
-		{Key: SignalGroupActualConsensus, Label: "实际推送 · 多人共识"},
-		{Key: SignalGroupActualTopBlogger, Label: "实际推送 · 高胜率博主"},
-		{Key: SignalGroupReplayConsensus, Label: "规则回放 · 多人共识"},
-		{Key: SignalGroupReplayTopBlogger, Label: "规则回放 · 高胜率博主"},
-		{Key: SignalGroupPool, Label: "同期全部新推荐"},
+		{Key: SignalGroupActualConsensus, Label: signalGroupLabels[SignalGroupActualConsensus]},
+		{Key: SignalGroupActualTopBlogger, Label: signalGroupLabels[SignalGroupActualTopBlogger]},
+		{Key: SignalGroupReplayConsensus, Label: signalGroupLabels[SignalGroupReplayConsensus]},
+		{Key: SignalGroupReplayTopBlogger, Label: signalGroupLabels[SignalGroupReplayTopBlogger]},
+		{Key: SignalGroupPool, Label: signalGroupLabels[SignalGroupPool]},
 	}
 	var rule *stats.SignalRule
 	if request.Rule.Active() {
@@ -201,10 +202,11 @@ func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequ
 			return nil, err
 		}
 		positions = append(positions, ruled...)
+		// Each rule group is compared day by day with the group it cuts.
 		groups = append(groups,
-			stats.SignalGroup{Key: SignalGroupRuleConsensus, Label: "候选规则 · 多人共识"},
-			stats.SignalGroup{Key: SignalGroupRuleTopBlogger, Label: "候选规则 · 高胜率博主"},
-			stats.SignalGroup{Key: SignalGroupRulePool, Label: "候选规则 · 全部新推荐"},
+			stats.SignalGroup{Key: SignalGroupRuleConsensus, Label: "候选规则 · 多人共识", BaseKey: SignalGroupReplayConsensus},
+			stats.SignalGroup{Key: SignalGroupRuleTopBlogger, Label: "候选规则 · 高胜率博主", BaseKey: SignalGroupReplayTopBlogger},
+			stats.SignalGroup{Key: SignalGroupRulePool, Label: "候选规则 · 全部新推荐", BaseKey: SignalGroupPool},
 		)
 		rule = &request.Rule
 	}
@@ -256,6 +258,27 @@ func minDate(left time.Time, right time.Time) time.Time {
 		return right
 	}
 	return left
+}
+
+// replayConfig is what a replay runs: the configured digests, both on.
+func replayConfig(cfg *config.Config) config.Config {
+	replay := *cfg
+	replay.Notifications.TopBloggers.Enabled, replay.Notifications.Consensus.Enabled = true, true
+	return replay
+}
+
+// loadReplayHistory loads what a replay of from..to reads: the digests'
+// look-backs and the cooldown warm-up before from, and the first-mention
+// span when a rule needs it.
+func (s *SignalService) loadReplayHistory(ctx context.Context, cfg *config.Config, from time.Time, to time.Time, firstMention bool) (*stats.SignalHistory, error) {
+	top, consensus := cfg.Notifications.TopBloggers, cfg.Notifications.Consensus
+	warmUp := max(consensus.CooldownDays, top.RecommendationLookbackDays)
+	lookback := max(top.RankingLookbackDays, top.RecommendationLookbackDays, consensus.LookbackDays)
+	historyFrom := from.AddDate(0, 0, -(warmUp + lookback))
+	if firstMention {
+		historyFrom = minDate(historyFrom, from.AddDate(0, 0, -(consensus.LookbackDays+signalFirstMentionDays)))
+	}
+	return s.stats.LoadSignalHistory(ctx, historyFrom, to, top.WindowDays)
 }
 
 // SignalFeatureRequest picks the recommendations the feature report buckets;
@@ -326,6 +349,187 @@ func containsInt(values []int, target int) bool {
 		}
 	}
 	return false
+}
+
+// Statuses of a pre-registered candidate rule.
+const (
+	// SignalCandidateNotStarted: its freeze day is still ahead.
+	SignalCandidateNotStarted = "NOT_STARTED"
+	// SignalCandidateCollecting: fewer signal days with closed windows than
+	// the verdict waits for.
+	SignalCandidateCollecting = "COLLECTING"
+	// The verdict: the same-day difference with the base is above zero,
+	// below zero, or neither, at 95%.
+	SignalCandidateAhead  = "AHEAD"
+	SignalCandidateBehind = "BEHIND"
+	SignalCandidateEven   = "EVEN"
+)
+
+// signalCandidateBases maps a candidate's base to the replayed group it cuts.
+var signalCandidateBases = map[string]string{
+	"pool":        SignalGroupPool,
+	"consensus":   SignalGroupReplayConsensus,
+	"top_blogger": SignalGroupReplayTopBlogger,
+}
+
+type SignalCandidateRequest struct {
+	Benchmark string
+}
+
+type SignalCandidateReport struct {
+	Date             string            `json:"date"`
+	WindowDays       int               `json:"window_days"`
+	MinSignalDays    int               `json:"min_signal_days"`
+	FirstMentionDays int               `json:"first_mention_days"`
+	BenchmarkTSCode  string            `json:"benchmark_ts_code,omitempty"`
+	LatestSession    string            `json:"latest_session,omitempty"`
+	Candidates       []SignalCandidate `json:"candidates"`
+}
+
+// SignalCandidate is one candidate rule's out-of-sample record.
+type SignalCandidate struct {
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	Base       string `json:"base"`
+	BaseLabel  string `json:"base_label"`
+	FrozenFrom string `json:"frozen_from"`
+	// DateFrom and DateTo bound the signal days counted; DateFrom moves past
+	// FrozenFrom only once the record outgrows a backtest's span.
+	DateFrom string           `json:"date_from,omitempty"`
+	DateTo   string           `json:"date_to,omitempty"`
+	Rule     stats.SignalRule `json:"rule"`
+	Status   string           `json:"status"`
+	// SignalDays are the signal days both groups have closed windows on at
+	// the verdict's window; Versus is the comparison there.
+	SignalDays int                      `json:"signal_days"`
+	Versus     *stats.SignalVersusStats `json:"versus,omitempty"`
+	Candidate  *stats.SignalGroupReport `json:"candidate,omitempty"`
+	BaseGroup  *stats.SignalGroupReport `json:"base_group,omitempty"`
+}
+
+// Candidates tracks the pre-registered candidate rules on the signals from
+// their freeze day on. Each cuts its replayed base group with its rule, read
+// as of every push, and is compared with that base day by day; the verdict
+// waits for MinSignalDays signal days with closed windows. Nothing is sent.
+func (s *SignalService) Candidates(ctx context.Context, request SignalCandidateRequest) (*SignalCandidateReport, error) {
+	cfg := s.runtime.Config()
+	if cfg == nil {
+		return nil, fmt.Errorf("config runtime unavailable")
+	}
+	location, err := time.LoadLocation(cfg.Meta.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("load signal timezone %q: %w", cfg.Meta.Timezone, err)
+	}
+	today := calendarDate(s.now().In(location))
+	candidates := cfg.Notifications.CandidateRules
+	report := &SignalCandidateReport{Date: today.Format(time.DateOnly), WindowDays: candidates.WindowDays, MinSignalDays: candidates.MinSignalDays,
+		FirstMentionDays: signalFirstMentionDays, Candidates: []SignalCandidate{}}
+	type tracked struct {
+		index int
+		from  time.Time
+		group string
+	}
+	var started []tracked
+	var earliest time.Time
+	firstMention := false
+	for _, rule := range candidates.Rules {
+		frozen, err := time.Parse(time.DateOnly, rule.FrozenFrom)
+		if err != nil {
+			return nil, fmt.Errorf("candidate rule %s frozen_from: %w", rule.Key, err)
+		}
+		group, ok := signalCandidateBases[rule.Base]
+		if !ok {
+			return nil, fmt.Errorf("candidate rule %s has unknown base %q", rule.Key, rule.Base)
+		}
+		entry := SignalCandidate{Key: rule.Key, Label: rule.Label, Base: rule.Base, BaseLabel: signalGroupLabels[group], FrozenFrom: rule.FrozenFrom,
+			Rule: candidateSignalRule(rule), Status: SignalCandidateNotStarted}
+		if !frozen.After(today) {
+			from := frozen
+			if oldest := today.AddDate(0, 0, -(maxSignalBacktestDays - 1)); from.Before(oldest) {
+				from = oldest
+			}
+			entry.DateFrom, entry.DateTo, entry.Status = from.Format(time.DateOnly), today.Format(time.DateOnly), SignalCandidateCollecting
+			started = append(started, tracked{index: len(report.Candidates), from: from, group: group})
+			if earliest.IsZero() || from.Before(earliest) {
+				earliest = from
+			}
+			firstMention = firstMention || rule.FirstMentionOnly
+		}
+		report.Candidates = append(report.Candidates, entry)
+	}
+	if len(started) == 0 {
+		return report, nil
+	}
+
+	replay := replayConfig(cfg)
+	history, err := s.loadReplayHistory(ctx, &replay, earliest, today, firstMention)
+	if err != nil {
+		return nil, err
+	}
+	replayed, err := s.replayPositions(ctx, &replay, history, earliest, today, location)
+	if err != nil {
+		return nil, err
+	}
+	var positions []stats.SignalPosition
+	var groups []stats.SignalGroup
+	for _, item := range started {
+		candidate := report.Candidates[item.index]
+		baseKey, cutKey := "base:"+candidate.Key, "candidate:"+candidate.Key
+		var base []stats.SignalPosition
+		for _, position := range replayed {
+			if position.Group == item.group && !position.Day.Before(item.from) {
+				position.Group, position.Detail = baseKey, false
+				base = append(base, position)
+			}
+		}
+		kept, err := s.stats.FilterSignalPositions(ctx, history, base, candidate.Rule, replay.Notifications.Consensus.LookbackDays, signalFirstMentionDays)
+		if err != nil {
+			return nil, fmt.Errorf("candidate rule %s: %w", candidate.Key, err)
+		}
+		positions = append(positions, base...)
+		for _, position := range kept {
+			position.Group = cutKey
+			positions = append(positions, position)
+		}
+		groups = append(groups, stats.SignalGroup{Key: baseKey, Label: candidate.BaseLabel}, stats.SignalGroup{Key: cutKey, Label: candidate.Label, BaseKey: baseKey})
+	}
+	outcomes, err := s.stats.SignalOutcomes(ctx, positions, groups, signalBacktestWindows, candidates.WindowDays, request.Benchmark)
+	if err != nil {
+		return nil, err
+	}
+	report.BenchmarkTSCode, report.LatestSession = outcomes.BenchmarkTSCode, outcomes.LatestSession
+	byKey := make(map[string]stats.SignalGroupReport, len(outcomes.Groups))
+	for _, group := range outcomes.Groups {
+		byKey[group.Key] = group
+	}
+	for _, item := range started {
+		candidate := &report.Candidates[item.index]
+		base, cut := byKey["base:"+candidate.Key], byKey["candidate:"+candidate.Key]
+		candidate.BaseGroup, candidate.Candidate = &base, &cut
+		for _, versus := range cut.Versus {
+			if versus.WindowDays != candidates.WindowDays {
+				continue
+			}
+			value := versus
+			candidate.Versus, candidate.SignalDays = &value, versus.DayCount
+			if versus.DayCount >= candidates.MinSignalDays && versus.DiffLower != nil && versus.DiffUpper != nil {
+				switch {
+				case *versus.DiffLower > 0:
+					candidate.Status = SignalCandidateAhead
+				case *versus.DiffUpper < 0:
+					candidate.Status = SignalCandidateBehind
+				default:
+					candidate.Status = SignalCandidateEven
+				}
+			}
+		}
+	}
+	return report, nil
+}
+
+func candidateSignalRule(rule config.CandidateRuleConfig) stats.SignalRule {
+	return stats.SignalRule{MaxPreReturn5D: rule.MaxPreReturn5D, MaxVolumeRatio: rule.MaxVolumeRatio, MaxBloggers: rule.MaxBloggers,
+		FirstMentionOnly: rule.FirstMentionOnly, Sources: append([]string(nil), rule.Sources...)}
 }
 
 // actualPositions reads the delivery ledger: each kind's distinct symbols of

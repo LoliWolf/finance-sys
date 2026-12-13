@@ -460,6 +460,20 @@
         "minute": 30
       },
       "market_missing_spike_ratio": 1.5
+    },
+    "candidate_rules": {
+      // 推送的候选过滤规则，只在信号页跟踪、不发任何消息。每条规则从 frozen_from 当天的推送信号开始记“样本外”成绩：
+      // 规则阈值是用此前数据挑的，之后的信号才算新数据。改了条件就换 key 并把 frozen_from 改到修改之后，否则成绩混了两条规则。
+      // base：被过滤的回放组，pool（同期全部新推荐）、consensus（多人共识）或 top_blogger（高胜率博主）。
+      // 条件按推送当时已知的数据判断：max_pre_return_5d 买入前 5 日涨幅上限（比例）、max_volume_ratio 放量倍数上限
+      // （买入前一日成交额 ÷ 再之前 20 日均）、max_bloggers 近期推荐人数上限、first_mention_only 只要首次提及、sources 限定来源。
+      // window_days 是看结论的持有天数（1/3/5/10）；攒够 min_signal_days 个已出结果的信号日后，同日比基础组多赚且 95% 区间不含 0 才算领先。
+      "window_days": 5,
+      "min_signal_days": 10,
+      "rules": [
+        {"key": "pool_quiet", "label": "全部新推荐 · 只买缩量", "base": "pool", "frozen_from": "2026-12-14", "max_volume_ratio": 0.8},
+        {"key": "consensus_cool", "label": "多人共识 · 去掉放量", "base": "consensus", "frozen_from": "2026-12-14", "max_volume_ratio": 2}
+      ]
     }
   },
   "trading": {

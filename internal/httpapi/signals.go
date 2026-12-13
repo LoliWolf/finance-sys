@@ -18,6 +18,7 @@ type signalService interface {
 	Today(context.Context) (*service.SignalToday, error)
 	Backtest(context.Context, service.SignalBacktestRequest) (*service.SignalBacktestResponse, error)
 	Features(context.Context, service.SignalFeatureRequest) (*stats.SignalFeatureReport, error)
+	Candidates(context.Context, service.SignalCandidateRequest) (*service.SignalCandidateReport, error)
 }
 
 // handleSignalsToday shows today's digests: pushed, or previewed until they go out.
@@ -117,6 +118,25 @@ func (s *Server) handleSignalFeatures(w http.ResponseWriter, r *http.Request) {
 	request.WindowDays = window
 	response, err := s.signals.Features(r.Context(), request)
 	if errors.Is(err, service.ErrInvalidSignalRequest) || errors.Is(err, stats.ErrInvalidFilter) {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+// handleSignalCandidates shows the pre-registered candidate rules' records
+// since their freeze days; benchmark picks the excess return's benchmark.
+func (s *Server) handleSignalCandidates(w http.ResponseWriter, r *http.Request) {
+	if s.signals == nil {
+		writeError(w, http.StatusNotImplemented, errors.New("signals are not available"))
+		return
+	}
+	response, err := s.signals.Candidates(r.Context(), service.SignalCandidateRequest{Benchmark: strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("benchmark")))})
+	if errors.Is(err, stats.ErrInvalidFilter) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}

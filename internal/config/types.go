@@ -397,6 +397,49 @@ type NotificationsConfig struct {
 	Consensus   ConsensusNotificationConfig  `json:"consensus"`
 	TopBloggers TopBloggerNotificationConfig `json:"top_bloggers"`
 	Alerts      OperationAlertConfig         `json:"alerts"`
+	// CandidateRules are filters proposed for the digests, tracked on the
+	// signal page before any push changes. They send nothing.
+	CandidateRules CandidateRulesConfig `json:"candidate_rules"`
+}
+
+// CandidateRulesConfig pre-registers candidate filters: each is judged only
+// on signals from its FrozenFrom day on, which its thresholds were not chosen
+// with. A rule whose conditions change needs a new key and a new FrozenFrom,
+// or its record mixes two rules.
+type CandidateRulesConfig struct {
+	// WindowDays is the holding period the verdict reads (1, 3, 5 or 10).
+	WindowDays int `json:"window_days"`
+	// MinSignalDays is how many signal days with closed windows the verdict
+	// waits for.
+	MinSignalDays int                   `json:"min_signal_days"`
+	Rules         []CandidateRuleConfig `json:"rules"`
+}
+
+// CandidateRuleConfig is one candidate: the digest group it filters and the
+// conditions a signal must meet, read as of its push.
+type CandidateRuleConfig struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	// Base is the replayed group it filters: pool (every new recommendation),
+	// consensus or top_blogger.
+	Base string `json:"base"`
+	// FrozenFrom is the first signal day of its record, YYYY-MM-DD.
+	FrozenFrom string `json:"frozen_from"`
+	// MaxPreReturn5D keeps signals whose last 5 sessions before the entry
+	// rose less than this ratio.
+	MaxPreReturn5D *float64 `json:"max_pre_return_5d,omitempty"`
+	// MaxVolumeRatio keeps signals whose last session before the entry
+	// traded below this multiple of the 20 sessions before it.
+	MaxVolumeRatio *float64 `json:"max_volume_ratio,omitempty"`
+	// MaxBloggers keeps symbols at most this many bloggers recommended over
+	// the consensus look-back; 0 sets no cap.
+	MaxBloggers int `json:"max_bloggers,omitempty"`
+	// FirstMentionOnly keeps symbols nobody had recommended in the 30 days
+	// before the consensus look-back.
+	FirstMentionOnly bool `json:"first_mention_only,omitempty"`
+	// Sources keeps symbols recommended through one of these sources: ths,
+	// eastmoney, xueqiu, openlist or manual.
+	Sources []string `json:"sources,omitempty"`
 }
 
 type NtfyNotificationConfig struct {

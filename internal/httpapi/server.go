@@ -197,6 +197,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/signals/today", s.handleSignalsToday)
 		r.Get("/signals/backtest", s.handleSignalBacktest)
 		r.Get("/signals/features", s.handleSignalFeatures)
+		r.Get("/signals/candidates", s.handleSignalCandidates)
 		r.Get("/admin/blogger-report", s.handleBloggerReport)
 		r.Post("/admin/blogger-report/blacklist", s.handleBloggerBlacklist)
 		r.Get("/admin/target-governance", s.handleTargetGovernance)
