@@ -32,6 +32,25 @@ const (
 	alertBodyLimit            = 900
 )
 
+// manualAlertTasks are operator-started task types outside the daily
+// schedule. Their failures alert like a daily task's; trading tasks keep
+// their own controls.
+var manualAlertTasks = []struct {
+	taskType domain.ScheduledTaskType
+	label    string
+}{
+	{domain.ScheduledTaskTypeTargetSupplement, "标的补分析"},
+}
+
+// alertTaskTypes are the task types whose runs the alert rules read.
+func alertTaskTypes() []domain.ScheduledTaskType {
+	types := operationTaskTypes()
+	for _, task := range manualAlertTasks {
+		types = append(types, task.taskType)
+	}
+	return types
+}
+
 // operationAlert is one problem worth telling the operator about.
 type operationAlert struct {
 	rule  string
@@ -69,12 +88,13 @@ func (s *OperationAlertService) Check(ctx context.Context, cfg *config.Config) e
 		return fmt.Errorf("load alert timezone %q: %w", cfg.Meta.Timezone, err)
 	}
 	now := s.now().In(location)
-	runs, err := s.tasks.ListSince(ctx, now.Add(-48*time.Hour), operationsMaxRuns, operationTaskTypes()...)
+	runs, err := s.tasks.ListSince(ctx, now.Add(-48*time.Hour), operationsMaxRuns, alertTaskTypes()...)
 	if err != nil {
 		return fmt.Errorf("list scheduled task runs for alerts: %w", err)
 	}
 	alerts := failedTaskAlerts(runs, now)
 	alerts = append(alerts, ingestionErrorAlerts(runs, now)...)
+	alerts = append(alerts, supplementErrorAlerts(runs, now)...)
 	alerts = append(alerts, missingTaskAlerts(cfg, runs, now)...)
 	alerts = append(alerts, digestDeadlineAlerts(cfg, runs, now)...)
 	var problems []error
@@ -118,6 +138,11 @@ func runOfDay(run db_model.ScheduledTaskRun, now time.Time) bool {
 func operationLabel(taskType domain.ScheduledTaskType) string {
 	if task, ok := operationTaskByType(taskType); ok {
 		return task.label
+	}
+	for _, task := range manualAlertTasks {
+		if task.taskType == taskType {
+			return task.label
+		}
 	}
 	return taskType.String()
 }
@@ -170,6 +195,34 @@ func ingestionErrorAlerts(runs []db_model.ScheduledTaskRun, now time.Time) []ope
 
 func wireDeskTaskType(taskType domain.ScheduledTaskType) bool {
 	return taskType == domain.ScheduledTaskTypeXueqiuDocuments || taskType == domain.ScheduledTaskTypeTHSDocuments || taskType == domain.ScheduledTaskTypeEastmoneyDocuments
+}
+
+// supplementErrorAlerts flags target supplements that left documents behind
+// with an error. The run itself succeeds; the failed documents keep their
+// untrackable targets for another supplement.
+func supplementErrorAlerts(runs []db_model.ScheduledTaskRun, now time.Time) []operationAlert {
+	var alerts []operationAlert
+	for _, run := range runs {
+		if domain.ScheduledTaskType(run.TaskType) != domain.ScheduledTaskTypeTargetSupplement || run.Status != ScheduledTaskStatusSucceeded || !recentlyFinished(run, now) {
+			continue
+		}
+		var output TargetSupplementOutput
+		if err := json.Unmarshal(run.OutputJSON, &output); err != nil || output.Failed == 0 {
+			continue
+		}
+		body := fmt.Sprintf("任务 #%d 共 %d 篇：补出推荐 %d 篇，无新增 %d 篇，失败 %d 篇。失败的文章保留未追踪记录，可在标的治理页重新提交。",
+			run.ID, output.Documents, output.Supplemented, output.Unchanged, output.Failed)
+		if len(output.Errors) > 0 {
+			body += "\n首个错误：" + truncateRunes(strings.TrimSpace(output.Errors[0]), 300)
+		}
+		alerts = append(alerts, operationAlert{
+			rule:  "supplement_errors",
+			key:   fmt.Sprintf("supplement_errors:%d", run.ID),
+			title: fmt.Sprintf("标的补分析有 %d 篇失败", output.Failed),
+			body:  body,
+		})
+	}
+	return alerts
 }
 
 // missingTaskAlerts flags enabled daily tasks with no run for today well

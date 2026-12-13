@@ -119,13 +119,24 @@ func TestBuildEvaluationMetricPricesHKOnItsOwnMarket(t *testing.T) {
 		{TradeDate: day(2), Open: 20000, High: 20200, Low: 19900, Close: 20100, PreClose: 20000},
 		{TradeDate: day(3), Open: 20100, High: 20300, Low: 20000, Close: 20200, PreClose: 20100},
 	})
-	market := &evaluationMarket{quoteSource: "TUSHARE_HK", latestMarketDate: day(3), tradingDates: []time.Time{day(1), day(2), day(3)}, benchmark: benchmark, benchmarkTSCode: "HSI"}
+	market := &evaluationMarket{quoteSource: "TUSHARE_HK", latestMarketDate: day(3), tradingDates: []time.Time{day(1), day(2), day(3)}, benchmark: benchmark, benchmarkTSCode: "HSI",
+		calendarPartial: true, calendarFrom: day(1)}
 
 	metric := buildEvaluationMetric(event, security, 2, 1, cfg, 104, quotes, market)
 	require.Equal(t, string(evaluation.StatusReady), metric.Status, metric.ReasonMessage)
 	require.Equal(t, "TUSHARE", metric.QuoteSource, "statistics select HK metrics with the configured source")
 	require.Equal(t, "HSI", metric.BenchmarkTSCode)
 	require.NotNil(t, metric.ExcessReturnRatio)
+
+	// A recommendation older than the stored calendar waits for the sync
+	// instead of opening its window on the first stored session.
+	early := event
+	early.RecommendDate = time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	waiting := buildEvaluationMetric(early, security, 2, 1, cfg, 104, quotes, market)
+	require.Equal(t, string(evaluation.StatusPending), waiting.Status)
+	require.Equal(t, "QUOTES_NOT_SYNCED", waiting.ReasonCode)
+	unsynced := buildEvaluationMetric(event, security, 2, 1, cfg, 104, nil, &evaluationMarket{quoteSource: "TUSHARE_HK", calendarPartial: true})
+	require.Equal(t, "QUOTES_NOT_SYNCED", unsynced.ReasonCode)
 
 	off := buildEvaluationMetric(event, security, 2, 1, cfg, 104, nil, &evaluationMarket{unavailable: "market_data.hk is disabled"})
 	require.Equal(t, string(evaluation.StatusUnsupported), off.Status)

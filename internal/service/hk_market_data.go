@@ -118,8 +118,12 @@ func (s *MarketDataService) SyncHKDaily(ctx context.Context, request HKDailySync
 			from = stock.from
 		}
 	}
-	// At least a week of benchmark sessions, so a stock recommended on a
-	// weekend or holiday still finds the calendar around it.
+	// The benchmark starts a week before every tracked stock, whatever
+	// backfill_days is: evaluation only prices an HK recommendation once the
+	// stored calendar starts on or before its date (no session can be missing
+	// after it), and a stock recommended on a weekend still finds the
+	// calendar around it.
+	from = from.AddDate(0, 0, -7)
 	if weekBefore := end.AddDate(0, 0, -7); from.After(weekBefore) {
 		from = weekBefore
 	}

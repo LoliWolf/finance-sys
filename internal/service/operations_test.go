@@ -68,6 +68,31 @@ func TestIngestionErrorAlertsCountFailedAndUnstoredPosts(t *testing.T) {
 	require.Contains(t, alerts[0].body, "llm http 429")
 }
 
+func TestManualTargetSupplementFailuresAlert(t *testing.T) {
+	now := time.Date(2026, time.December, 14, 15, 0, 0, 0, config.ChinaLocation)
+	finished := timePointer(now.Add(-20 * time.Minute))
+	runs := []db_model.ScheduledTaskRun{
+		taskRun(1, domain.ScheduledTaskTypeTargetSupplement, "manual-a", "FAILED", nil, finished, nil),
+		taskRun(2, domain.ScheduledTaskTypeTargetSupplement, "manual-b", "SUCCEEDED", nil, finished,
+			TargetSupplementOutput{Documents: 40, Supplemented: 30, Unchanged: 7, Failed: 3, Errors: []string{"document 9: llm http 429"}}),
+		taskRun(3, domain.ScheduledTaskTypeTargetSupplement, "manual-c", "SUCCEEDED", nil, finished, TargetSupplementOutput{Documents: 5, Supplemented: 5}),
+		taskRun(4, domain.ScheduledTaskTypeTargetSupplement, "manual-d", "SUCCEEDED", nil, timePointer(now.Add(-7*time.Hour)), TargetSupplementOutput{Documents: 5, Failed: 5}),
+	}
+	runs[0].ErrorMessage = "queue evaluation of supplemented documents: deadlock"
+
+	failed := failedTaskAlerts(runs, now)
+	require.Len(t, failed, 1)
+	require.Equal(t, "标的补分析失败", failed[0].title)
+	require.Contains(t, failed[0].body, "deadlock")
+
+	partial := supplementErrorAlerts(runs, now)
+	require.Len(t, partial, 1, "a clean run and one finished before the lookback stay quiet")
+	require.Equal(t, "supplement_errors:2", partial[0].key)
+	require.Equal(t, "标的补分析有 3 篇失败", partial[0].title)
+	require.Contains(t, partial[0].body, "llm http 429")
+	require.Contains(t, alertTaskTypes(), domain.ScheduledTaskTypeTargetSupplement)
+}
+
 func TestMissingTaskAlertsWaitForTheGraceAndTheDigestDeadline(t *testing.T) {
 	cfg := operationsTestConfig()
 	day := time.Date(2026, time.December, 14, 0, 0, 0, 0, config.ChinaLocation)
