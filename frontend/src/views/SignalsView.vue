@@ -4,12 +4,14 @@ import { useRouter } from 'vue-router'
 import { ChartLine, Funnel, Radar, RefreshCw, Trophy, UsersRound } from 'lucide-vue-next'
 import { api, type Query } from '../api/client'
 import { loadPerformanceMeta, useBenchmarkChoice } from '../api/performanceMeta'
-import type { NotificationItem, PerformanceMeta, SignalBacktestResponse, SignalGroupReport, SignalRule, SignalSourceKey, SignalToday, SignalTodayEntry, SignalWindowStats } from '../api/types'
+import type { NotificationItem, PerformanceMeta, SignalBacktestResponse, SignalCandidate, SignalGroupReport, SignalRule, SignalSourceKey, SignalToday, SignalTodayEntry, SignalWindowStats } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
 import PageHeader from '../components/PageHeader.vue'
+import SignalCandidatePanel from '../components/SignalCandidatePanel.vue'
 import SignalFeaturePanel from '../components/SignalFeaturePanel.vue'
 import StatePanel from '../components/StatePanel.vue'
 import { formatNumber, formatPercent, returnTone } from '../utils/format'
+import { signalRuleText, signalSourceOptions } from '../utils/signalRule'
 
 const router = useRouter()
 const meta = ref<PerformanceMeta | null>(null)
@@ -32,13 +34,7 @@ const minBloggers = ref<number | ''>('')
 // The candidate rule; null and empty values leave a condition off.
 const preReturnPresets = [0.1, 0.2, 0.35]
 const volumePresets = [0.8, 1.2, 2]
-const sourceOptions: { key: SignalSourceKey; label: string }[] = [
-  { key: 'ths', label: '同花顺' },
-  { key: 'eastmoney', label: '东方财富' },
-  { key: 'xueqiu', label: '雪球' },
-  { key: 'openlist', label: 'OpenList' },
-  { key: 'manual', label: '手动上传' },
-]
+const sourceOptions = signalSourceOptions
 const rulePreReturn = ref<number | null>(null)
 const ruleVolume = ref<number | null>(null)
 const ruleMaxBloggers = ref<number | ''>('')
@@ -103,6 +99,12 @@ function toggleSource(key: SignalSourceKey) {
   ruleSources.value = ruleSources.value.includes(key) ? ruleSources.value.filter((item) => item !== key) : [...ruleSources.value, key]
 }
 
+async function showSummary() {
+  await loadBacktest()
+  await nextTick()
+  document.querySelector('[data-testid="signal-summary"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+}
+
 // A feature bucket seeds one condition of the rule; the others stay.
 async function applyRule(rule: SignalRule) {
   if (rule.max_pre_return_5d !== undefined) rulePreReturn.value = rule.max_pre_return_5d
@@ -110,21 +112,26 @@ async function applyRule(rule: SignalRule) {
   if (rule.max_bloggers !== undefined) ruleMaxBloggers.value = rule.max_bloggers
   if (rule.first_mention_only) ruleFirstMention.value = true
   if (rule.sources) ruleSources.value = [...rule.sources]
-  await loadBacktest()
-  await nextTick()
-  document.querySelector('[data-testid="signal-summary"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  await showSummary()
 }
 
-function ruleText(rule: SignalRule | undefined, firstMentionDays: number) {
-  if (!rule) return ''
-  const parts: string[] = []
-  if (rule.max_pre_return_5d !== undefined) parts.push(`买入前 5 日涨幅低于 ${formatPercent(rule.max_pre_return_5d, 0)}`)
-  if (rule.max_volume_ratio !== undefined) parts.push(`放量低于 ${rule.max_volume_ratio} 倍`)
-  if (rule.max_bloggers) parts.push(`近期推荐人数不超过 ${rule.max_bloggers} 位`)
-  if (rule.first_mention_only) parts.push(`首次提及（此前 ${firstMentionDays} 天无人推荐）`)
-  if (rule.sources?.length) parts.push(`来源为${rule.sources.map((key) => sourceOptions.find((option) => option.key === key)?.label || key).join('或')}`)
-  return parts.join('，')
+// A tracked candidate replaces the rule and replays its record since the freeze.
+async function inspectCandidate(candidate: SignalCandidate) {
+  clearRule()
+  applyRuleFields(candidate.rule)
+  dateFrom.value = candidate.date_from || candidate.frozen_from
+  dateTo.value = ''
+  await showSummary()
 }
+
+function applyRuleFields(rule: SignalRule) {
+  rulePreReturn.value = rule.max_pre_return_5d ?? null
+  ruleVolume.value = rule.max_volume_ratio ?? null
+  ruleMaxBloggers.value = rule.max_bloggers || ''
+  ruleFirstMention.value = Boolean(rule.first_mention_only)
+  ruleSources.value = [...(rule.sources || [])]
+}
+
 
 onMounted(async () => {
   void loadToday()
@@ -172,6 +179,8 @@ const groupStyles: Record<SignalGroupReport['key'], { color: string; dashed: boo
   rule_pool: { color: '#c0962a', dashed: false },
 }
 const windowStats = (group: SignalGroupReport, window: number): SignalWindowStats | undefined => group.windows.find((item) => item.window_days === window)
+const versusOf = (group: SignalGroupReport, window: number) => group.versus?.find((item) => item.window_days === window)
+const signedPercent = (value: number | null | undefined) => (value === null || value === undefined ? '—' : `${value > 0 ? '+' : ''}${formatPercent(value, 2)}`)
 // The pools are summarized, not listed one by one.
 const detailGroups = computed(() => (backtest.value?.groups || []).filter((group) => group.key !== 'pool' && group.key !== 'rule_pool'))
 const dates = computed(() => {
@@ -185,7 +194,7 @@ const rules = computed(() => {
   const params = backtest.value?.params
   if (!params) return ''
   const digests = `多人共识：近 ${params.consensus_lookback_days} 天至少 ${params.min_bloggers} 位博主看多、冷却 ${params.cooldown_days} 天，${params.consensus_time} 推送；高胜率博主：近 ${params.ranking_lookback_days} 天文章的 ${params.ranking_window_days} 日文章胜率前 ${params.top_n} 位（至少 ${params.min_article_count} 篇），推送其近 ${params.recommendation_lookback_days} 天新推荐，${params.top_blogger_time} 推送。`
-  const rule = ruleText(params.rule, params.first_mention_days)
+  const rule = signalRuleText(params.rule, params.first_mention_days)
   return rule ? `${digests}候选规则：${rule}，只用推送当时已知的数据判断。` : digests
 })
 
@@ -259,6 +268,8 @@ const equityOption = computed(() => {
       <StatePanel v-else class="span-12" loading />
     </section>
 
+    <SignalCandidatePanel :benchmark="benchmark" @inspect="inspectCandidate" />
+
     <section class="filter-bar">
       <div class="field"><label>信号开始</label><input v-model="dateFrom" type="date" /></div>
       <div class="field"><label>信号结束</label><input v-model="dateTo" type="date" /></div>
@@ -306,7 +317,7 @@ const equityOption = computed(() => {
           <header class="panel-header"><div><h2>{{ backtest.hold_days }} 日表现对比</h2><p>每组按信号逐只等权统计；最后四列是不同持有天数的平均收益。</p></div><ChartLine :size="18" /></header>
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>组别</th><th>信号天 / 只</th><th>已出结果 / 未到期 / 缺行情</th><th>胜率</th><th>平均收益</th><th>中位收益</th><th>平均超额</th><th>跑赢基准</th><th v-for="window in backtest.windows" :key="window">{{ window }} 日均收益</th></tr></thead>
+              <thead><tr><th>组别</th><th>信号天 / 只</th><th>已出结果 / 未到期 / 缺行情</th><th>胜率</th><th>平均收益</th><th>中位收益</th><th>平均超额</th><th>跑赢基准</th><th title="候选规则组与被筛的组，按同一信号日配对比较">同日比基础组</th><th v-for="window in backtest.windows" :key="window">{{ window }} 日均收益</th></tr></thead>
               <tbody>
                 <tr v-for="group in backtest.groups" :key="group.key">
                   <td><span class="group-swatch" :style="{ background: groupStyles[group.key].color }" /><strong>{{ group.label }}</strong></td>
@@ -317,6 +328,10 @@ const equityOption = computed(() => {
                   <td><span class="return-value" :class="returnTone(windowStats(group, backtest.hold_days)?.median_return_ratio)">{{ formatPercent(windowStats(group, backtest.hold_days)?.median_return_ratio, 2) }}</span></td>
                   <td><span class="return-value" :class="returnTone(windowStats(group, backtest.hold_days)?.avg_excess_return_ratio)">{{ formatPercent(windowStats(group, backtest.hold_days)?.avg_excess_return_ratio, 2) }}</span></td>
                   <td>{{ formatPercent(windowStats(group, backtest.hold_days)?.beat_rate) }}</td>
+                  <td>
+                    <template v-if="versusOf(group, backtest.hold_days)"><span class="return-value" :class="returnTone(versusOf(group, backtest.hold_days)?.avg_diff)">{{ signedPercent(versusOf(group, backtest.hold_days)?.avg_diff) }}</span><br /><small class="muted">{{ versusOf(group, backtest.hold_days)?.day_count }} 天<template v-if="versusOf(group, backtest.hold_days)?.diff_lower !== null"> · {{ signedPercent(versusOf(group, backtest.hold_days)?.diff_lower) }} ~ {{ signedPercent(versusOf(group, backtest.hold_days)?.diff_upper) }}</template></small></template>
+                    <span v-else class="muted">—</span>
+                  </td>
                   <td v-for="window in backtest.windows" :key="window"><span class="return-value" :class="returnTone(windowStats(group, window)?.avg_return_ratio)">{{ formatPercent(windowStats(group, window)?.avg_return_ratio, 2) }}</span><br /><small class="muted">{{ windowStats(group, window)?.sample_count ?? 0 }} 只</small></td>
                 </tr>
               </tbody>

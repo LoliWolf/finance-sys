@@ -27,10 +27,12 @@ type SignalPosition struct {
 	Detail bool
 }
 
-// SignalGroup names one group of positions in report order.
+// SignalGroup names one group of positions in report order. BaseKey, when
+// set, names the group it was cut from, to compare the two day by day.
 type SignalGroup struct {
-	Key   string
-	Label string
+	Key     string
+	Label   string
+	BaseKey string
 }
 
 type SignalWindowStats struct {
@@ -85,6 +87,22 @@ type SignalGroupReport struct {
 	Windows    []SignalWindowStats `json:"windows"`
 	Curve      []SignalCurvePoint  `json:"curve"`
 	Days       []SignalDayStats    `json:"days"`
+	BaseKey    string              `json:"base_key,omitempty"`
+	// Versus compares the group with its base, one entry per window.
+	Versus []SignalVersusStats `json:"versus,omitempty"`
+}
+
+// SignalVersusStats compares a group with the base it was cut from on the
+// signal days both have closed windows: the mean, over those days, of the
+// group's average return minus the base's, with its 95% interval. The group
+// is a subset of its base bought at the same opens, so the difference is
+// what the cut added; a day's market move cancels out.
+type SignalVersusStats struct {
+	WindowDays int      `json:"window_days"`
+	DayCount   int      `json:"day_count"`
+	AvgDiff    *float64 `json:"avg_diff"`
+	DiffLower  *float64 `json:"diff_lower"`
+	DiffUpper  *float64 `json:"diff_upper"`
 }
 
 type SignalOutcomeReport struct {
@@ -173,10 +191,49 @@ func (s *Service) SignalOutcomes(ctx context.Context, positions []SignalPosition
 		}
 	}
 	for _, group := range groups {
-		report.Groups = append(report.Groups, pricer.groupReport(group, byGroup[group.Key], windows, holdDays, curveStart))
+		groupReport := pricer.groupReport(group, byGroup[group.Key], windows, holdDays, curveStart)
+		if group.BaseKey != "" {
+			groupReport.BaseKey = group.BaseKey
+			for _, windowDays := range windows {
+				groupReport.Versus = append(groupReport.Versus, pricer.versus(byGroup[group.Key], byGroup[group.BaseKey], windowDays))
+			}
+		}
+		report.Groups = append(report.Groups, groupReport)
 	}
 	report.BenchmarkCurve = pricer.benchmarkCurve(curveStart)
 	return report, nil
+}
+
+// versus pairs the group's and the base's closed windows by signal day.
+func (p signalPricer) versus(positions []SignalPosition, base []SignalPosition, windowDays int) SignalVersusStats {
+	stats := SignalVersusStats{WindowDays: windowDays}
+	returnsByDay := func(list []SignalPosition) map[time.Time][]float64 {
+		result := map[time.Time][]float64{}
+		for _, position := range list {
+			if outcome := p.outcome(position, windowDays); outcome.Status == SignalOutcomeReady {
+				result[position.Day] = append(result[position.Day], *outcome.ReturnRatio)
+			}
+		}
+		return result
+	}
+	own, reference := returnsByDay(positions), returnsByDay(base)
+	days := make([]time.Time, 0, len(own))
+	for day := range own {
+		if _, ok := reference[day]; ok {
+			days = append(days, day)
+		}
+	}
+	sort.Slice(days, func(i, j int) bool { return days[i].Before(days[j]) })
+	diffs := make([]float64, 0, len(days))
+	for _, day := range days {
+		diffs = append(diffs, rawMean(own[day])-rawMean(reference[day]))
+	}
+	stats.DayCount = len(diffs)
+	if len(diffs) > 0 {
+		stats.AvgDiff = roundedPointer(rawMean(diffs))
+		stats.DiffLower, stats.DiffUpper = meanInterval(diffs)
+	}
+	return stats
 }
 
 func (s *Service) winThreshold() float64 {

@@ -2,7 +2,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SignalsView from './SignalsView.vue'
 
-const mocks = vi.hoisted(() => ({ signalsToday: vi.fn(), signalBacktest: vi.fn(), signalFeatures: vi.fn(), performanceMeta: vi.fn(), push: vi.fn() }))
+const mocks = vi.hoisted(() => ({ signalsToday: vi.fn(), signalBacktest: vi.fn(), signalFeatures: vi.fn(), signalCandidates: vi.fn(), performanceMeta: vi.fn(), push: vi.fn() }))
 vi.mock('../api/client', () => ({ api: mocks }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 
@@ -28,6 +28,19 @@ const featureReport = {
   ],
 }
 
+const versus = (avg: number | null, days: number) => [1, 3, 5, 10].map((window_days) => ({ window_days, day_count: days, avg_diff: avg, diff_lower: avg === null ? null : avg - 0.004, diff_upper: avg === null ? null : avg + 0.004 }))
+const candidateReport = {
+  date: '2026-12-29', window_days: 5, min_signal_days: 10, first_mention_days: 30, benchmark_ts_code: '510300.SH', latest_session: '2026-12-26',
+  candidates: [
+    { key: 'pool_quiet', label: '全部新推荐 · 只买缩量', base: 'pool', base_label: '同期全部新推荐', frozen_from: '2026-12-14', date_from: '2026-12-14', date_to: '2026-12-29',
+      rule: { max_volume_ratio: 0.8 }, status: 'AHEAD', signal_days: 11, versus: versus(0.012, 11)[2],
+      candidate: { ...group('candidate:pool_quiet', '全部新推荐 · 只买缩量', []), base_key: 'base:pool_quiet', versus: versus(0.012, 11) },
+      base_group: group('base:pool_quiet', '同期全部新推荐', []) },
+    { key: 'consensus_cool', label: '多人共识 · 去掉放量', base: 'consensus', base_label: '规则回放 · 多人共识', frozen_from: '2027-01-05',
+      rule: { max_volume_ratio: 2 }, status: 'NOT_STARTED', signal_days: 0 },
+  ],
+}
+
 describe('signal lab', () => {
   const wrappers: VueWrapper[] = []
   beforeEach(() => {
@@ -47,6 +60,7 @@ describe('signal lab', () => {
       benchmark_curve: [{ date: '2026-12-02', equity: 1.0, positions: 1 }],
     })
     mocks.signalFeatures.mockResolvedValue(featureReport)
+    mocks.signalCandidates.mockResolvedValue(candidateReport)
   })
   afterEach(() => {
     for (const wrapper of wrappers.splice(0)) wrapper.unmount()
@@ -133,5 +147,57 @@ describe('signal lab', () => {
     await panel.findAll('.segmented button').find((button) => button.text() === '港股')?.trigger('click')
     await flushPromises()
     expect(mocks.signalFeatures).toHaveBeenLastCalledWith(expect.objectContaining({ asset_type: 'HK_STOCK', date_from: '2026-10-15', date_to: '2026-12-13' }))
+  })
+})
+
+describe('candidate tracking', () => {
+  const wrappers: VueWrapper[] = []
+  beforeEach(() => {
+    vi.resetAllMocks()
+    mocks.performanceMeta.mockResolvedValue({ windows: [1, 5], default_window_days: 5, default_min_sample_count: 5, default_sort: 'win_rate', sorts: [], benchmark_ts_code: '510300.SH', benchmark_name: '沪深300ETF', quote_source: 'TUSHARE', calc_version: 'v4', benchmarks: [{ ts_code: '510300.SH', name: '沪深300ETF', default: true }], sources: [] })
+    mocks.signalsToday.mockResolvedValue({ date: '2026-12-29', generated_at: '2026-12-29T07:00:00+08:00', entries: [] })
+    mocks.signalBacktest.mockResolvedValue({
+      params: { date_from: '2026-11-30', date_to: '2026-12-29', hold_days: 5, top_n: 3, ranking_lookback_days: 30, ranking_window_days: 5, min_article_count: 3, recommendation_lookback_days: 3, min_bloggers: 5, consensus_lookback_days: 3, cooldown_days: 7, consensus_time: '08:30', top_blogger_time: '08:30', first_mention_days: 30 },
+      benchmark_ts_code: '510300.SH', latest_session: '2026-12-26', hold_days: 5, windows: [1, 3, 5, 10],
+      groups: [group('pool', '同期全部新推荐', []), { ...group('rule_pool', '候选规则 · 全部新推荐', []), base_key: 'pool', versus: versus(0.0123, 9) }],
+      benchmark_curve: [{ date: '2026-12-02', equity: 1.0, positions: 1 }],
+    })
+    mocks.signalFeatures.mockResolvedValue(featureReport)
+    mocks.signalCandidates.mockResolvedValue(candidateReport)
+  })
+  afterEach(() => {
+    for (const wrapper of wrappers.splice(0)) wrapper.unmount()
+  })
+
+  it('shows each frozen rule against its base and replays it on demand', async () => {
+    const wrapper = mount(SignalsView, { global: { stubs: { ChartPanel: true } } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    expect(mocks.signalCandidates).toHaveBeenCalledWith({ benchmark: '' })
+    const quiet = wrapper.get('[data-testid="candidate-pool_quiet"]')
+    expect(quiet.text()).toContain('领先')
+    expect(quiet.text()).toContain('放量低于 0.8 倍')
+    expect(quiet.text()).toContain('+1.20%')
+    expect(quiet.text()).toContain('+0.80% ~ +1.60%')
+    const later = wrapper.get('[data-testid="candidate-consensus_cool"]')
+    expect(later.text()).toContain('01-05 起记录')
+    expect(later.get('.candidate-inspect').attributes('disabled')).toBeDefined()
+
+    const summary = wrapper.get('[data-testid="signal-summary"]').text()
+    expect(summary).toContain('同日比基础组')
+    expect(summary).toContain('+1.23%')
+    expect(summary).toContain('9 天')
+
+    await quiet.get('.candidate-inspect').trigger('click')
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ date_from: '2026-12-14', date_to: '', rule_max_volume_ratio: 0.8, rule_first_mention: '', rule_sources: '' }))
+  })
+
+  it('stays out of the way when no rule is tracked', async () => {
+    mocks.signalCandidates.mockResolvedValue({ ...candidateReport, candidates: [] })
+    const wrapper = mount(SignalsView, { global: { stubs: { ChartPanel: true } } })
+    wrappers.push(wrapper)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="signal-candidates"]').exists()).toBe(false)
   })
 })

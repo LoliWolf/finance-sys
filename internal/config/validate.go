@@ -398,6 +398,11 @@ func validateDailySchedule(name string, cfg DailyTaskScheduleConfig, require fun
 var (
 	ntfyTopicPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	tsCodePattern    = regexp.MustCompile(`^[0-9A-Z]{2,10}\.[A-Z]{2}$`)
+	candidateKey     = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
+	// candidateBases are the replayed signal groups a candidate can filter.
+	candidateBases = map[string]struct{}{"pool": {}, "consensus": {}, "top_blogger": {}}
+	// candidateSources mirror the stats performance source keys.
+	candidateSources = map[string]struct{}{"ths": {}, "eastmoney": {}, "xueqiu": {}, "openlist": {}, "manual": {}}
 )
 
 func validateNotifications(cfg *Config, require func(bool, string)) {
@@ -450,6 +455,39 @@ func validateNotifications(cfg *Config, require func(bool, string)) {
 			validateDailySchedule("notifications.alerts.openlist_check", alerts.OpenListCheck, require)
 		}
 		require(alerts.MarketMissingSpikeRatio >= 1, "notifications.alerts.market_missing_spike_ratio must be at least 1 when enabled")
+	}
+	validateCandidateRules(cfg.Notifications.CandidateRules, require)
+}
+
+func validateCandidateRules(candidates CandidateRulesConfig, require func(bool, string)) {
+	if len(candidates.Rules) == 0 {
+		return
+	}
+	// The signal backtest prices the 1, 3, 5 and 10 session windows.
+	window := candidates.WindowDays
+	require(window == 1 || window == 3 || window == 5 || window == 10, "notifications.candidate_rules.window_days must be 1, 3, 5 or 10")
+	require(candidates.MinSignalDays >= 2 && candidates.MinSignalDays <= 60, "notifications.candidate_rules.min_signal_days must be in [2,60]")
+	seen := map[string]struct{}{}
+	for index, rule := range candidates.Rules {
+		name := fmt.Sprintf("notifications.candidate_rules.rules[%d]", index)
+		require(candidateKey.MatchString(rule.Key), name+".key must be 1-40 lower-case letters, digits or _")
+		_, duplicated := seen[rule.Key]
+		require(!duplicated, name+".key must be unique")
+		seen[rule.Key] = struct{}{}
+		label := strings.TrimSpace(rule.Label)
+		require(label != "" && utf8.RuneCountInString(label) <= 40, name+".label must be 1-40 characters")
+		_, knownBase := candidateBases[rule.Base]
+		require(knownBase, name+".base must be pool, consensus or top_blogger")
+		_, err := time.Parse(time.DateOnly, rule.FrozenFrom)
+		require(err == nil, name+".frozen_from must be YYYY-MM-DD")
+		require(rule.MaxPreReturn5D != nil || rule.MaxVolumeRatio != nil || rule.MaxBloggers > 0 || rule.FirstMentionOnly || len(rule.Sources) > 0, name+" must set at least one condition")
+		require(rule.MaxPreReturn5D == nil || (*rule.MaxPreReturn5D > -1 && *rule.MaxPreReturn5D <= 10), name+".max_pre_return_5d must be in (-1,10]")
+		require(rule.MaxVolumeRatio == nil || (*rule.MaxVolumeRatio > 0 && *rule.MaxVolumeRatio <= 100), name+".max_volume_ratio must be in (0,100]")
+		require(rule.MaxBloggers >= 0, name+".max_bloggers must not be negative")
+		for _, source := range rule.Sources {
+			_, known := candidateSources[source]
+			require(known, name+".sources must be ths, eastmoney, xueqiu, openlist or manual")
+		}
 	}
 }
 

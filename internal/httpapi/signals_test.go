@@ -13,8 +13,9 @@ import (
 )
 
 type fakeSignalService struct {
-	backtest service.SignalBacktestRequest
-	features service.SignalFeatureRequest
+	backtest   service.SignalBacktestRequest
+	features   service.SignalFeatureRequest
+	candidates service.SignalCandidateRequest
 }
 
 func (f *fakeSignalService) Today(context.Context) (*service.SignalToday, error) {
@@ -29,6 +30,11 @@ func (f *fakeSignalService) Backtest(_ context.Context, request service.SignalBa
 func (f *fakeSignalService) Features(_ context.Context, request service.SignalFeatureRequest) (*stats.SignalFeatureReport, error) {
 	f.features = request
 	return &stats.SignalFeatureReport{}, nil
+}
+
+func (f *fakeSignalService) Candidates(_ context.Context, request service.SignalCandidateRequest) (*service.SignalCandidateReport, error) {
+	f.candidates = request
+	return &service.SignalCandidateReport{Candidates: []service.SignalCandidate{}}, nil
 }
 
 func TestSignalBacktestReadsTheCandidateRule(t *testing.T) {
@@ -66,4 +72,14 @@ func TestSignalFeaturesReadsItsFilter(t *testing.T) {
 	recorder = httptest.NewRecorder()
 	s.handleSignalFeatures(recorder, httptest.NewRequest(http.MethodGet, "/signals/features?date_from=12-01", nil))
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
+}
+
+func TestSignalCandidatesPassTheBenchmark(t *testing.T) {
+	fake := &fakeSignalService{}
+	s := &Server{signals: fake}
+	recorder := httptest.NewRecorder()
+	s.handleSignalCandidates(recorder, httptest.NewRequest(http.MethodGet, "/signals/candidates?benchmark=510500.sh", nil))
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Equal(t, "510500.SH", fake.candidates.Benchmark)
+	require.JSONEq(t, `{"date":"","window_days":0,"min_signal_days":0,"first_mention_days":0,"candidates":[]}`, recorder.Body.String())
 }

@@ -316,3 +316,44 @@ func TestSignalOutcomesBuyAtTheNextOpen(t *testing.T) {
 	require.InDelta(t, 11.5/11*(1+(12.5/11.5-1+12.5/12-1)/2), group.Curve[1].Equity, 1e-8)
 	require.Len(t, report.BenchmarkCurve, len(group.Curve))
 }
+
+// A group cut from a base is compared with it day by day, over the days both
+// have closed windows.
+func TestSignalOutcomesCompareACutWithItsBase(t *testing.T) {
+	s := signalFixture(t)
+	id := 100
+	for index, date := range []string{"2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07"} {
+		insertQuote(t, s, id, "510300.SH", date, 4, 4.02, 3.98)
+		price := 10.0 + float64(index)
+		insertQuote(t, s, id+1, "600001.SH", date, price, price+0.5, price-0.5)
+		insertQuote(t, s, id+2, "600002.SH", date, 20, 20, 20)
+		id += 3
+	}
+	china := config.ChinaLocation
+	var positions []SignalPosition
+	for _, date := range []string{"2026-12-02", "2026-12-03"} {
+		sentAt := time.Date(day(date).Year(), day(date).Month(), day(date).Day(), 8, 30, 0, 0, china)
+		positions = append(positions,
+			SignalPosition{Group: "base", Day: day(date), SentAt: sentAt, TSCode: "600001.SH"},
+			SignalPosition{Group: "base", Day: day(date), SentAt: sentAt, TSCode: "600002.SH"},
+			SignalPosition{Group: "cut", Day: day(date), SentAt: sentAt, TSCode: "600001.SH"})
+	}
+	report, err := s.SignalOutcomes(context.Background(), positions, []SignalGroup{{Key: "base", Label: "基础"}, {Key: "cut", Label: "过滤", BaseKey: "base"}}, []int{1, 4}, 1, "")
+	require.NoError(t, err)
+	require.Empty(t, report.Groups[0].Versus)
+	cut := report.Groups[1]
+	require.Equal(t, "base", cut.BaseKey)
+	require.Len(t, cut.Versus, 2)
+	one := cut.Versus[0]
+	require.Equal(t, 2, one.DayCount)
+	// 600001 gains 0.5 on its open each session while 600002 stays flat, so
+	// the cut beats the base by half of 600001's return each day.
+	want := ((11.5/11-1)/2 + (12.5/12-1)/2) / 2
+	require.InDelta(t, want, *one.AvgDiff, 1e-8)
+	require.NotNil(t, one.DiffLower)
+	require.Less(t, *one.DiffLower, *one.AvgDiff)
+	four := cut.Versus[1]
+	require.Equal(t, 1, four.DayCount, "four sessions from 12-03 run past the last quote")
+	require.InDelta(t, (14.5/11-1)/2, *four.AvgDiff, 1e-8)
+	require.Nil(t, four.DiffLower, "one day has no interval")
+}

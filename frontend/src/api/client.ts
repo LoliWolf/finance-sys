@@ -21,6 +21,7 @@ import type {
   SecurityRankingItem,
   SecurityRankingResponse,
   SignalBacktestResponse,
+  SignalCandidateReport,
   SignalFeatureReport,
   SignalToday,
   TargetCandidate,
@@ -108,5 +109,6 @@ export const api = {
   signalsToday: () => request<SignalToday>('/signals/today', { cache: 'no-store' }),
   signalBacktest: (query: Query = {}) => request<SignalBacktestResponse>(`/signals/backtest${queryString(query)}`),
   signalFeatures: (query: Query = {}) => request<SignalFeatureReport>(`/signals/features${queryString(query)}`),
+  signalCandidates: (query: Query = {}) => request<SignalCandidateReport>(`/signals/candidates${queryString(query)}`),
   rerunTaskRun: (id: number) => request<{ task_run_id: number; task_type: number; task_key: string; status: string }>(`/admin/operations/runs/${id}/rerun`, { method: 'POST' }),
 }

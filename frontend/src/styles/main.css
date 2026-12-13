@@ -583,6 +583,38 @@ button { color: inherit; }
 .rule-bar-title svg { color: #a07c1f; }
 .rule-bar-title small { font-size: 11px; }
 
+/* Candidate rules tracked out of sample */
+.candidate-lab { margin: 4px 0 26px; }
+.candidate-lab-heading { margin-bottom: 14px; display: flex; align-items: flex-start; gap: 12px; }
+.candidate-lab-heading > svg { flex: none; margin-top: 3px; padding: 6px; width: 32px; height: 32px; border-radius: 10px; color: #fff8ef; background: #a07c1f; }
+.candidate-lab-heading h2 { margin: 0; font-family: "Iowan Old Style", "Songti SC", Georgia, serif; font-size: 20px; font-weight: 600; }
+.candidate-lab-heading p { max-width: 920px; margin: 5px 0 0; color: var(--ink-soft); font-size: 12px; line-height: 1.7; }
+.candidate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.candidate-card { padding: 16px 19px 14px; display: grid; gap: 10px; border-top: 3px solid #c0962a; animation: ops-rise .45s ease both; }
+.candidate-card.tone-up { border-top-color: var(--positive); }
+.candidate-card.tone-down { border-top-color: var(--negative); }
+.candidate-card.tone-even, .candidate-card.tone-idle { border-top-color: #b9b0a3; }
+.candidate-card-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.candidate-card-header h3 { margin: 0; font-size: 15px; }
+.candidate-status { padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; color: #7d5f12; background: rgba(192,150,42,.14); }
+.tone-up .candidate-status { color: #fff8ef; background: var(--positive); }
+.tone-down .candidate-status { color: #fff8ef; background: var(--negative); }
+.tone-even .candidate-status, .tone-idle .candidate-status { color: var(--ink-soft); background: var(--paper-deep); }
+.candidate-rule { margin: 0; color: var(--ink-soft); font-size: 12px; line-height: 1.65; }
+.candidate-progress { height: 4px; border-radius: 4px; background: var(--paper-deep); overflow: hidden; }
+.candidate-progress span { display: block; height: 100%; border-radius: 4px; background: #c0962a; transition: width .4s ease; }
+.tone-up .candidate-progress span { background: var(--positive); }
+.tone-down .candidate-progress span { background: var(--negative); }
+.candidate-metrics { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.candidate-metrics dt { color: #8b8378; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
+.candidate-metrics dd { margin: 4px 0 0; font-size: 13px; }
+.candidate-metrics small { display: block; margin-top: 2px; font-size: 11px; }
+.candidate-inspect { justify-self: start; font-size: 12px; }
+.candidate-inspect:disabled { cursor: default; color: #a69f95; text-decoration: none; }
+@media (max-width: 580px) {
+  .candidate-metrics { grid-template-columns: 1fr; }
+}
+
 /* Signal feature buckets */
 .feature-lab { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line-strong); }
 .feature-lab-heading { margin-bottom: 18px; display: flex; align-items: flex-start; gap: 14px; }

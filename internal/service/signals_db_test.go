@@ -215,6 +215,10 @@ func TestSignalBacktestCutsTheReplayWithTheCandidateRule(t *testing.T) {
 	pool := groups[SignalGroupRulePool]
 	require.Equal(t, 3, pool.ItemCount, "600002 and 600003 on 12-02, only 600003 on 12-03")
 	require.Equal(t, 6, groups[SignalGroupPool].ItemCount, "the pool itself is untouched")
+	require.Equal(t, SignalGroupPool, pool.BaseKey)
+	require.Len(t, pool.Versus, 4, "compared with the pool at every window")
+	require.Equal(t, 2, pool.Versus[0].DayCount)
+	require.Empty(t, groups[SignalGroupPool].Versus)
 	require.Equal(t, SignalGroupRulePool, response.Groups[len(response.Groups)-1].Key)
 
 	_, err = service.Backtest(context.Background(), SignalBacktestRequest{DateFrom: &from, DateTo: &to, Rule: stats.SignalRule{Sources: []string{"weibo"}}})
@@ -274,4 +278,46 @@ func TestSignalTodayPreviewsUntilTheDigestGoesOut(t *testing.T) {
 	require.Equal(t, "多人共识 · 12月3日", pushed.Entries[0].Result.Title)
 	require.False(t, pushed.Entries[0].Result.DryRun)
 	require.Equal(t, SignalTodayNothingNew, pushed.Entries[1].Status)
+}
+
+// A candidate rule is tracked from its freeze day: it cuts its replayed base
+// as of each push and waits for enough signal days before a verdict.
+func TestSignalCandidatesTrackTheFrozenRules(t *testing.T) {
+	service, _, _ := signalServiceFixture(t)
+	candidates := &service.runtime.Config().Notifications.CandidateRules
+	*candidates = config.CandidateRulesConfig{WindowDays: 1, MinSignalDays: 2, Rules: []config.CandidateRuleConfig{
+		{Key: "pool_few", Label: "全部新推荐 · 少人推荐", Base: "pool", FrozenFrom: "2026-12-02", MaxBloggers: 2},
+		{Key: "later", Label: "以后再看", Base: "consensus", FrozenFrom: "2026-12-10", FirstMentionOnly: true},
+	}}
+	report, err := service.Candidates(context.Background(), SignalCandidateRequest{})
+	require.NoError(t, err)
+	require.Equal(t, "2026-12-03", report.Date)
+	require.Len(t, report.Candidates, 2)
+
+	few := report.Candidates[0]
+	require.Equal(t, "同期全部新推荐", few.BaseLabel)
+	require.Equal(t, "2026-12-02", few.DateFrom)
+	require.Equal(t, 2, few.Rule.MaxBloggers)
+	require.Equal(t, 6, few.BaseGroup.ItemCount, "three symbols on each morning")
+	require.Equal(t, 3, few.Candidate.ItemCount, "600002 and 600003 on 12-02; 600003 alone once 600002 had a third blogger")
+	require.Equal(t, 2, few.SignalDays)
+	require.NotNil(t, few.Versus)
+	require.Less(t, *few.Versus.AvgDiff, 0.0, "the fixture's cheaper stocks gain more per session")
+	require.Equal(t, SignalCandidateEven, few.Status, "two days leave a wide interval")
+	require.Empty(t, few.Candidate.Days[0].Items, "the record is summarized, not listed")
+
+	later := report.Candidates[1]
+	require.Equal(t, SignalCandidateNotStarted, later.Status)
+	require.Nil(t, later.Candidate)
+	require.Empty(t, later.DateFrom)
+
+	candidates.MinSignalDays = 3
+	report, err = service.Candidates(context.Background(), SignalCandidateRequest{})
+	require.NoError(t, err)
+	require.Equal(t, SignalCandidateCollecting, report.Candidates[0].Status)
+
+	candidates.Rules = nil
+	report, err = service.Candidates(context.Background(), SignalCandidateRequest{})
+	require.NoError(t, err)
+	require.Empty(t, report.Candidates)
 }

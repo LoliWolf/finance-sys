@@ -555,6 +555,44 @@ func TestValidateNotificationsRequireNtfyAndSaneDigests(t *testing.T) {
 	require.ErrorContains(t, config.Validate(&broken), "notifications.consensus must be enabled when scheduler.consensus_notification is enabled")
 }
 
+func TestValidateCandidateRules(t *testing.T) {
+	cfg := exampleConfig(t)
+	require.Len(t, cfg.Notifications.CandidateRules.Rules, 2, "the example carries the frozen candidates")
+	require.NoError(t, config.Validate(&cfg))
+
+	empty := cfg
+	empty.Notifications.CandidateRules = config.CandidateRulesConfig{}
+	require.NoError(t, config.Validate(&empty), "no candidates, nothing to check")
+
+	breakRule := func(change func(*config.CandidateRuleConfig)) config.Config {
+		broken := cfg
+		rules := append([]config.CandidateRuleConfig(nil), cfg.Notifications.CandidateRules.Rules...)
+		change(&rules[1])
+		broken.Notifications.CandidateRules.Rules = rules
+		return broken
+	}
+	for message, change := range map[string]func(*config.CandidateRuleConfig){
+		"key must be unique":                  func(rule *config.CandidateRuleConfig) { rule.Key = "pool_quiet" },
+		"key must be 1-40":                    func(rule *config.CandidateRuleConfig) { rule.Key = "Pool Quiet" },
+		"base must be pool":                   func(rule *config.CandidateRuleConfig) { rule.Base = "actual" },
+		"frozen_from must be YYYY-MM-DD":      func(rule *config.CandidateRuleConfig) { rule.FrozenFrom = "12-14" },
+		"must set at least one condition":     func(rule *config.CandidateRuleConfig) { rule.MaxVolumeRatio = nil },
+		"max_volume_ratio must be in (0,100]": func(rule *config.CandidateRuleConfig) { zero := 0.0; rule.MaxVolumeRatio = &zero },
+		"sources must be ths":                 func(rule *config.CandidateRuleConfig) { rule.Sources = []string{"weibo"} },
+		"label must be 1-40":                  func(rule *config.CandidateRuleConfig) { rule.Label = " " },
+	} {
+		broken := breakRule(change)
+		require.ErrorContains(t, config.Validate(&broken), message)
+	}
+
+	broken := cfg
+	broken.Notifications.CandidateRules.WindowDays = 4
+	require.ErrorContains(t, config.Validate(&broken), "window_days must be 1, 3, 5 or 10")
+	broken = cfg
+	broken.Notifications.CandidateRules.MinSignalDays = 1
+	require.ErrorContains(t, config.Validate(&broken), "min_signal_days must be in [2,60]")
+}
+
 func TestValidateBenchmarkAndRankingSorts(t *testing.T) {
 	cfg := exampleConfig(t)
 	cfg.Evaluation.Enabled = true
