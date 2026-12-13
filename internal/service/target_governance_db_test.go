@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,17 +21,28 @@ import (
 )
 
 type fakeSupplementer struct {
+	mu    sync.Mutex
 	added map[int64][]string
 	fail  map[int64]error
 	seen  []int64
+	waits int
 }
 
 func (f *fakeSupplementer) SupplementParsedDocument(_ context.Context, id int64, _ *time.Time) (*DocumentSupplementResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.seen = append(f.seen, id)
 	if err := f.fail[id]; err != nil {
 		return nil, err
 	}
 	return &DocumentSupplementResult{DocumentID: id, Added: f.added[id]}, nil
+}
+
+func (f *fakeSupplementer) WaitForIdleAnalysisSlot(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.waits++
+	return nil
 }
 
 type fakeEvaluationCreator struct {
@@ -124,6 +136,7 @@ func TestTargetGovernanceDecisionsAliasAndQueueOneSupplement(t *testing.T) {
 	require.NoError(t, err)
 	result := output.(TargetSupplementOutput)
 	require.ElementsMatch(t, []int64{11, 12}, supplementer.seen)
+	require.Equal(t, 2, supplementer.waits, "every document first waits for an idle analysis slot")
 	require.Equal(t, 1, result.Supplemented)
 	require.Equal(t, 1, result.Failed)
 	require.Contains(t, result.Errors[0], "analysis busy")

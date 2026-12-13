@@ -94,6 +94,11 @@ type ProcessingConfig struct {
 	// the agent's own retries) may start per second across the process. The
 	// downstream model gateway rejects sustained rates above 5 QPS.
 	LLMMaxQPS float64 `json:"llm_max_qps"`
+	// SupplementConcurrency is how many documents a target supplement task
+	// analyzes at once (0 means 2). Supplements only start a document while
+	// the LLM pool has a free slot and nothing else waits for one, so they
+	// fill idle capacity and yield to scheduled ingestion.
+	SupplementConcurrency int `json:"supplement_concurrency"`
 }
 
 type DocumentConfig struct {

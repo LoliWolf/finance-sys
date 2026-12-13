@@ -67,7 +67,10 @@
     "ocr_max_concurrency": 2,
     "llm_max_concurrency": 20,
     // 每秒最多启动的文档分析（每次一个模型请求，外加 Agent 内部重试）；下游模型网关上限 5 QPS，留余量取 4。
-    "llm_max_qps": 4
+    "llm_max_qps": 4,
+    // 标的补分析任务同时分析的文章数（0 表示 2，最大不超过 llm_max_concurrency）。补分析只在模型池有空位且没有其他请求排队时才开始下一篇，
+    // 所以白天能用满空闲名额，夜间入库来了会自动让路；改动对之后开始的补分析任务生效。
+    "supplement_concurrency": 2
   },
   "document": {
     "api_upload_enabled": true,

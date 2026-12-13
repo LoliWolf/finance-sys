@@ -37,8 +37,10 @@ const (
 	maxTargetGovernanceDays     = 90
 	maxTargetDecisionItems      = 500
 	maxTargetCandidates         = 6
-	targetSupplementConcurrency = 2
-	targetEvaluationBatch       = 100
+	// defaultTargetSupplementConcurrency applies while
+	// processing.supplement_concurrency is unset.
+	defaultTargetSupplementConcurrency = 2
+	targetEvaluationBatch              = 100
 )
 
 // Suggestions for an untrackable target name.
@@ -77,6 +79,9 @@ type TargetGovernanceService struct {
 
 type targetSupplementer interface {
 	SupplementParsedDocument(ctx context.Context, id int64, requestedDate *time.Time) (*DocumentSupplementResult, error)
+	// WaitForIdleAnalysisSlot returns once an analysis could start without
+	// delaying anything else waiting for the LLM pool.
+	WaitForIdleAnalysisSlot(ctx context.Context) error
 }
 
 type evaluationRunCreator interface {
@@ -717,25 +722,35 @@ type TargetSupplementOutput struct {
 
 const maxSupplementErrors = 20
 
-// HandleSupplementTask supplements the documents a few at a time (each
-// analysis takes a slot of the process-wide LLM pool), then queues the
-// evaluation of every document that gained a recommendation.
+// HandleSupplementTask supplements processing.supplement_concurrency
+// documents at a time, each worker starting its next document only while the
+// process-wide LLM pool has a free slot nobody waits for, so scheduled
+// ingestion keeps priority. It then queues the evaluation of every document
+// that gained a recommendation.
 func (s *TargetGovernanceService) HandleSupplementTask(ctx context.Context, rawInput json.RawMessage) (any, error) {
 	var input TargetSupplementInput
 	if err := json.Unmarshal(rawInput, &input); err != nil {
 		return nil, fmt.Errorf("decode target supplement input: %w", err)
+	}
+	concurrency := defaultTargetSupplementConcurrency
+	if cfg := s.runtime.Config(); cfg != nil && cfg.Processing.SupplementConcurrency > 0 {
+		concurrency = cfg.Processing.SupplementConcurrency
 	}
 	output := TargetSupplementOutput{Documents: len(input.DocumentIDs), EvaluationRunIDs: []int64{}}
 	var mu sync.Mutex
 	var added []int64
 	work := make(chan int64)
 	var wait sync.WaitGroup
-	for worker := 0; worker < targetSupplementConcurrency; worker++ {
+	for worker := 0; worker < concurrency; worker++ {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
 			for id := range work {
-				result, err := s.documents.SupplementParsedDocument(ctx, id, nil)
+				var result *DocumentSupplementResult
+				err := s.documents.WaitForIdleAnalysisSlot(ctx)
+				if err == nil {
+					result, err = s.documents.SupplementParsedDocument(ctx, id, nil)
+				}
 				mu.Lock()
 				switch {
 				case err != nil:

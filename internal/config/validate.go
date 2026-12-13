@@ -36,6 +36,8 @@ func Validate(cfg *Config) error {
 	require(cfg.Processing.LLMMaxConcurrency > 0, "processing.llm_max_concurrency must be positive")
 	require(cfg.Processing.LLMMaxConcurrency <= 1024, "processing.llm_max_concurrency must not exceed 1024")
 	require(cfg.Processing.LLMMaxQPS > 0 && cfg.Processing.LLMMaxQPS <= 1000, "processing.llm_max_qps must be in (0,1000]")
+	require(cfg.Processing.SupplementConcurrency >= 0 && cfg.Processing.SupplementConcurrency <= cfg.Processing.LLMMaxConcurrency,
+		"processing.supplement_concurrency must be between 0 (default 2) and processing.llm_max_concurrency")
 	require(cfg.NacosClient.PollIntervalSeconds > 0, "nacos_client.poll_interval_seconds must be positive")
 	require(cfg.Document.MaxFileSizeMB > 0, "document.max_file_size_mb must be positive")
 	require(len(cfg.Document.AllowedExtensions) > 0, "document.allowed_extensions must not be empty")
