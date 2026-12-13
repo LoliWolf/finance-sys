@@ -452,10 +452,16 @@ type evaluationMarket struct {
 	benchmarkTSCode  string
 	// unavailable explains why the market is not evaluated at all.
 	unavailable string
+	// calendarFrom, when calendarPartial, is the first stored session of a
+	// calendar synced only around tracked recommendations. Earlier
+	// recommendations wait: their windows would otherwise open on whichever
+	// session happens to be stored first.
+	calendarPartial bool
+	calendarFrom    time.Time
 }
 
 // loadHKEvaluationMarket prices HK stocks on HK sessions against the HK
-// benchmark. Before any HK bar is stored every HK window is simply pending.
+// benchmark, whose stored sessions are the HK calendar.
 func (s *RecommendationEvaluationService) loadHKEvaluationMarket(ctx context.Context, runID int64, dateFrom time.Time) (*evaluationMarket, error) {
 	cfg := s.runtime.Config()
 	if cfg == nil {
@@ -467,11 +473,18 @@ func (s *RecommendationEvaluationService) loadHKEvaluationMarket(ctx context.Con
 	market := &evaluationMarket{
 		quoteSource:     strings.ToUpper(strings.TrimSpace(cfg.MarketData.HK.QuoteSource)),
 		benchmarkTSCode: strings.ToUpper(strings.TrimSpace(cfg.MarketData.HK.BenchmarkTSCode)),
+		calendarPartial: true,
 	}
-	latest, err := dal.StockDailyQuotes.QueryLatestTradeDate(ctx, s.db, market.quoteSource)
-	if errors.Is(err, dal.ErrNotFound) {
+	bounds, err := dal.StockDailyQuotes.QueryDateBounds(ctx, s.db, []string{market.benchmarkTSCode}, market.quoteSource)
+	if err != nil {
+		return nil, err
+	}
+	stored, ok := bounds[market.benchmarkTSCode]
+	if !ok {
 		return market, nil
 	}
+	market.calendarFrom = dateOnlyUTC(stored.FirstDate)
+	latest, err := dal.StockDailyQuotes.QueryLatestTradeDate(ctx, s.db, market.quoteSource)
 	if err != nil {
 		return nil, err
 	}
@@ -700,6 +713,12 @@ func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_mode
 		metric.Status = string(evaluation.StatusUnsupported)
 		metric.ReasonCode = "MARKET_UNAVAILABLE"
 		metric.ReasonMessage = market.unavailable
+		return metric
+	}
+	if market.calendarPartial && (market.calendarFrom.IsZero() || market.calendarFrom.After(dateOnlyUTC(event.RecommendDate))) {
+		metric.Status = string(evaluation.StatusPending)
+		metric.ReasonCode = "QUOTES_NOT_SYNCED"
+		metric.ReasonMessage = "sessions around the recommendation are not synced yet"
 		return metric
 	}
 
