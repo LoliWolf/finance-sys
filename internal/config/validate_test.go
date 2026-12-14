@@ -557,7 +557,7 @@ func TestValidateNotificationsRequireNtfyAndSaneDigests(t *testing.T) {
 
 func TestValidateCandidateRules(t *testing.T) {
 	cfg := exampleConfig(t)
-	require.Len(t, cfg.Notifications.CandidateRules.Rules, 2, "the example carries the frozen candidates")
+	require.Len(t, cfg.Notifications.CandidateRules.Rules, 3, "the example carries the frozen candidates")
 	require.NoError(t, config.Validate(&cfg))
 
 	empty := cfg
