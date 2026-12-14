@@ -412,7 +412,8 @@
       "min_signal_days": 10,
       "rules": [
         {"key": "pool_quiet", "label": "全部新推荐 · 只买缩量", "base": "pool", "frozen_from": "2026-12-14", "max_volume_ratio": 0.8},
-        {"key": "consensus_cool", "label": "多人共识 · 去掉放量", "base": "consensus", "frozen_from": "2026-12-14", "max_volume_ratio": 2}
+        {"key": "consensus_cool", "label": "多人共识 · 去掉放量", "base": "consensus", "frozen_from": "2026-12-14", "max_volume_ratio": 2},
+        {"key": "pool_endorsed", "label": "全部新推荐 · 只看推荐、买入、持有", "base": "pool", "frozen_from": "2026-12-15", "participation": ["BUY", "HOLD", "RECOMMEND"]}
       ]
     }
   },
