@@ -241,7 +241,7 @@ func (s *DocumentService) analyzeDocumentUnlocked(ctx context.Context, documentI
 			s.logger.ErrorContext(ctx, "document service analyze finish resolution failed after parse failure", "document_id", documentID, "parse_run_id", parseRun.ID, "error", obsErr.Error())
 			return nil, obsErr
 		}
-		_ = s.updateAnalysisStatus(ctx, document.ID, string(documentStatusAfterParseFailure(parseErr)))
+		s.finishUnsuccessfulAnalysis(ctx, document.ID, documentStatusAfterParseFailure(parseErr))
 		return nil, parseErr
 	}
 	if !parseRunHasAnalyzableText(*parseRun) {
@@ -251,7 +251,7 @@ func (s *DocumentService) analyzeDocumentUnlocked(ctx context.Context, documentI
 			s.logger.ErrorContext(ctx, "document service analyze finish resolution failed after empty parse result", "document_id", documentID, "parse_run_id", parseRun.ID, "error", obsErr.Error())
 			return nil, obsErr
 		}
-		_ = s.updateAnalysisStatus(ctx, document.ID, string(domain.DocumentStatusInvalid))
+		s.finishUnsuccessfulAnalysis(ctx, document.ID, domain.DocumentStatusInvalid)
 		return nil, err
 	}
 	if err := s.updateAnalysisStatus(ctx, document.ID, string(domain.DocumentStatusParsed)); err != nil {
@@ -276,7 +276,7 @@ func (s *DocumentService) analyzeDocumentUnlocked(ctx context.Context, documentI
 			s.logger.ErrorContext(ctx, "document service analyze finish resolution failed after analyzer failure", "document_id", documentID, "parse_run_id", parseRun.ID, "error", obsErr.Error())
 			return nil, obsErr
 		}
-		_ = s.updateAnalysisStatus(ctx, document.ID, string(documentStatusAfterAnalyzerFailure(analysis, err)))
+		s.finishUnsuccessfulAnalysis(ctx, document.ID, documentStatusAfterAnalyzerFailure(analysis, err))
 		return nil, err
 	}
 	s.logger.InfoContext(ctx, "document service analyze llm success", "document_id", documentID, "parse_run_id", parseRun.ID, "intent_count", len(intents))
@@ -302,7 +302,7 @@ func (s *DocumentService) analyzeDocumentUnlocked(ctx context.Context, documentI
 			s.logger.ErrorContext(ctx, "document service analyze finish resolution failed after candidate assembly failure", "document_id", documentID, "parse_run_id", parseRun.ID, "error", obsErr.Error())
 			return nil, obsErr
 		}
-		_ = s.updateAnalysisStatus(ctx, document.ID, string(documentStatusAfterAnalysisFailure(resolutions, err)))
+		s.finishUnsuccessfulAnalysis(ctx, document.ID, documentStatusAfterAnalysisFailure(resolutions, err))
 		return nil, err
 	}
 	s.logger.InfoContext(ctx, "document service analyze candidate assembly success", "document_id", documentID, "parse_run_id", parseRun.ID, "trackable_intent_count", len(trackableIntents), "raw_intent_count", len(intents))
@@ -576,6 +576,35 @@ func (s *DocumentService) replacePlansByDocumentID(ctx context.Context, document
 		return nil, err
 	}
 	return items, nil
+}
+
+// finishUnsuccessfulAnalysis records an analysis that produced no plans. INVALID
+// is a final "no recommendation" result, so a reanalysis reaching it removes the
+// previous run's plans and plan-less events in the same transaction as the
+// status change; other outcomes keep earlier results untouched.
+func (s *DocumentService) finishUnsuccessfulAnalysis(ctx context.Context, documentID int64, status domain.DocumentStatus) {
+	if status != domain.DocumentStatusInvalid {
+		_ = s.updateAnalysisStatus(ctx, documentID, string(status))
+		return
+	}
+	err := s.runDocumentTransaction(ctx, documentID, "clear plans for invalid analysis", func(tx *gorm.DB) error {
+		if err := dal.RecommendationEvents.DeleteDirectEventsByDocumentID(ctx, tx, documentID, eventOnlyAssetTypes); err != nil {
+			return err
+		}
+		if err := dal.TradeCandidatePlans.DeleteByDocumentID(ctx, tx, documentID); err != nil {
+			return err
+		}
+		return dal.Documents.UpdateStatusByID(ctx, tx, documentID, string(domain.DocumentStatusInvalid))
+	})
+	if err == nil {
+		return
+	}
+	if s.logger != nil {
+		s.logger.ErrorContext(ctx, "document service clear previous results for invalid analysis failed", "document_id", documentID, "error", err.Error())
+	}
+	// Old recommendations must not hide behind an INVALID status; FAILED keeps
+	// the leftover state visible.
+	_ = s.updateAnalysisStatus(ctx, documentID, string(domain.DocumentStatusFailed))
 }
 
 func (s *DocumentService) createPlanWithRecommendation(ctx context.Context, tx *gorm.DB, document domain.Document, plan domain.CandidatePlan) (*domain.CandidatePlan, error) {
