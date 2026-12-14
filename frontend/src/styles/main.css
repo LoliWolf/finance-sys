@@ -689,3 +689,30 @@ button { color: inherit; }
 .review-list { max-height: 420px; margin: 0; padding: 0 21px; overflow-y: auto; list-style: none; columns: 2 360px; column-gap: 24px; }
 .review-list li { padding: 5px 0; break-inside: avoid; font-size: 12px; }
 .review-list label { display: flex; align-items: baseline; gap: 7px; cursor: pointer; }
+
+/* Sentiment board: the crowd's heat, warming and its crowded names. */
+.sentiment-table td { padding: 10px 13px; vertical-align: middle; }
+.sentiment-table th { padding: 10px 13px; }
+.share-cell { min-width: 118px; }
+.share-bar { height: 7px; margin-bottom: 5px; border-radius: 999px; background: var(--paper-deep); overflow: hidden; }
+.share-bar span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #d9a35a, var(--terracotta)); transform-origin: left; animation: share-grow .6s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes share-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.heat-chip { display: inline-flex; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .02em; white-space: nowrap; border: 1px solid transparent; }
+.heat-chip.surge { color: #fff8ef; background: linear-gradient(135deg, #c0962a, var(--terracotta-deep)); }
+.heat-chip.warm { color: var(--terracotta-deep); background: rgba(207,107,77,.14); }
+.heat-chip.flat { color: var(--ink-soft); background: var(--paper-deep); }
+.heat-chip.cool { color: #3e6b7a; background: rgba(62,107,122,.12); }
+.heat-chip.new { color: var(--terracotta-deep); border-color: rgba(207,107,77,.45); border-style: dashed; }
+.heat-chip.unknown { color: var(--ink-soft); border-color: var(--line); }
+.stock-refs { min-width: 150px; max-width: 210px; white-space: normal; line-height: 1.5; }
+.stock-refs span { display: inline-flex; align-items: baseline; gap: 3px; margin: 1px 8px 1px 0; font-size: 12px; white-space: nowrap; }
+.stock-refs small { color: var(--ink-soft); font-size: 10px; font-variant-numeric: tabular-nums; }
+.sentiment-side { display: grid; gap: 18px; align-content: start; }
+.sector-list { margin: 0; padding: 6px 19px 14px; list-style: none; }
+.sector-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.sector-list li:last-child { border-bottom: 0; }
+.sector-list small { margin-left: 6px; font-size: 10px; }
+.sentiment-empty { padding: 14px 19px; font-size: 12px; }
+.sentiment-more { margin: 12px 19px 16px; font-size: 12px; }
+.source-tag { display: inline-flex; margin: 2px 4px 2px 0; padding: 1px 6px; border-radius: 5px; background: var(--paper-deep); color: var(--ink-soft); font-size: 10px; font-weight: 650; }
+.volume-hot { color: var(--terracotta-deep); font-weight: 700; }

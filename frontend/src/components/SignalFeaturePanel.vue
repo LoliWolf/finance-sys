@@ -3,8 +3,9 @@ import { computed, onMounted, ref } from 'vue'
 import { FlaskConical } from 'lucide-vue-next'
 import { api } from '../api/client'
 import type { SignalFeature, SignalFeatureAssetType, SignalFeatureBucket, SignalFeatureReport, SignalRule, SignalSourceKey } from '../api/types'
+import SignalBucketTable from './SignalBucketTable.vue'
 import StatePanel from './StatePanel.vue'
-import { formatInterval, formatPercent, participationOptions, returnTone } from '../utils/format'
+import { formatPercent, participationOptions, returnTone } from '../utils/format'
 
 const emit = defineEmits<{ applyRule: [rule: SignalRule] }>()
 
@@ -56,8 +57,6 @@ function pickAsset(value: SignalFeatureAssetType) {
   void load()
 }
 
-const signed = (value: number | null | undefined) => (value === null || value === undefined ? '—' : `${value > 0 ? '+' : ''}${formatPercent(value, 2)}`)
-
 // Every bar shares one scale: the widest interval bound in the report,
 // capped so a single noisy bucket does not flatten the others.
 const scale = computed(() => {
@@ -71,11 +70,6 @@ const scale = computed(() => {
   }
   return Math.min(widest, 0.05)
 })
-const position = (value: number) => 50 + Math.max(-50, Math.min(50, (value / scale.value) * 50))
-function span(from: number, to: number) {
-  const left = Math.min(position(from), position(to))
-  return { left: `${left}%`, width: `${Math.max(position(from), position(to)) - left}%` }
-}
 
 // The rule a bucket can seed in the backtest: a cap at its upper bound, or
 // keeping only that kind of signal.
@@ -103,14 +97,9 @@ function seedFor(feature: SignalFeature, bucket: SignalFeatureBucket): { label: 
 
 const cards = computed(() => (report.value?.features || []).map((feature) => ({
   feature,
-  rows: feature.buckets.map((bucket) => ({
-    bucket,
-    seed: seedFor(feature, bucket),
-    fill: bucket.same_day_diff === null ? null : span(0, bucket.same_day_diff),
-    whisker: bucket.same_day_diff_lower === null || bucket.same_day_diff_upper === null ? null : span(bucket.same_day_diff_lower, bucket.same_day_diff_upper),
-  })),
+  seeds: Object.fromEntries(feature.buckets.map((bucket) => [bucket.key, seedFor(feature, bucket)])),
 })))
-const stableCount = computed(() => cards.value.reduce((count, card) => count + card.rows.filter((row) => row.bucket.stable).length, 0))
+const stableCount = computed(() => cards.value.reduce((count, card) => count + card.feature.buckets.filter((bucket) => bucket.stable).length, 0))
 const assetLabel = computed(() => assetOptions.find((option) => option.value === report.value?.asset_type)?.label || '')
 </script>
 
@@ -154,29 +143,11 @@ const assetLabel = computed(() => assetOptions.find((option) => option.value ===
               <p>{{ card.feature.description }}</p>
             </div>
           </header>
-          <div class="table-wrap">
-            <table class="data-table feature-table">
-              <thead><tr><th>分桶</th><th>信号 / 天</th><th>胜率</th><th>平均收益</th><th>同日对比 · 95% 区间</th><th>前半 / 后半</th><th /></tr></thead>
-              <tbody>
-                <tr v-for="row in card.rows" :key="row.bucket.key" :class="{ 'is-stable': row.bucket.stable }">
-                  <td><strong>{{ row.bucket.label }}</strong><span v-if="row.bucket.stable" class="stable-chip" :class="returnTone(row.bucket.same_day_diff)">稳定</span></td>
-                  <td>{{ row.bucket.signal_count }} <small class="muted">/ {{ row.bucket.day_count }}</small></td>
-                  <td>{{ formatPercent(row.bucket.win_rate, 0) }}<br /><small class="muted">{{ formatInterval(row.bucket.win_rate_lower, row.bucket.win_rate_upper) }}</small></td>
-                  <td><span class="return-value" :class="returnTone(row.bucket.avg_return_ratio)">{{ formatPercent(row.bucket.avg_return_ratio, 2) }}</span></td>
-                  <td class="diff-cell">
-                    <div class="diff-bar" aria-hidden="true">
-                      <span class="diff-axis" />
-                      <span v-if="row.whisker" class="diff-whisker" :style="row.whisker" />
-                      <span v-if="row.fill" class="diff-fill" :class="returnTone(row.bucket.same_day_diff)" :style="row.fill" />
-                    </div>
-                    <small><span class="return-value" :class="returnTone(row.bucket.same_day_diff)">{{ signed(row.bucket.same_day_diff) }}</span> <span class="muted">{{ row.bucket.same_day_diff_lower === null ? '天数太少' : `${signed(row.bucket.same_day_diff_lower)} ~ ${signed(row.bucket.same_day_diff_upper)}` }}</span></small>
-                  </td>
-                  <td><span class="return-value" :class="returnTone(row.bucket.first_half_diff)">{{ signed(row.bucket.first_half_diff) }}</span> <small class="muted">/</small> <span class="return-value" :class="returnTone(row.bucket.second_half_diff)">{{ signed(row.bucket.second_half_diff) }}</span></td>
-                  <td><button v-if="row.seed" class="link-button rule-seed" type="button" :title="`在上方回测里加上「${row.seed.label}」的候选规则`" @click="emit('applyRule', row.seed.rule)">{{ row.seed.label }}</button></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <SignalBucketTable :buckets="card.feature.buckets" :scale="scale">
+            <template #action="{ bucket }">
+              <button v-if="card.seeds[bucket.key]" class="link-button rule-seed" type="button" :title="`在上方回测里加上「${card.seeds[bucket.key]!.label}」的候选规则`" @click="emit('applyRule', card.seeds[bucket.key]!.rule)">{{ card.seeds[bucket.key]!.label }}</button>
+            </template>
+          </SignalBucketTable>
         </article>
       </div>
     </template>

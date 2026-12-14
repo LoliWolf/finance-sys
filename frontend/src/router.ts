@@ -71,6 +71,12 @@ const router = createRouter({
       meta: { eyebrow: 'Signal lab', title: '信号回测' },
     },
     {
+      path: '/sentiment',
+      name: 'sentiment',
+      component: () => import('./views/SentimentView.vue'),
+      meta: { eyebrow: 'Crowd sentiment', title: '市场情绪' },
+    },
+    {
       path: '/blogger-report',
       name: 'blogger-report',
       component: () => import('./views/BloggerReportView.vue'),

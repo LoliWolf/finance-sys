@@ -18,6 +18,8 @@ import type {
   RecommendationLedgerList,
   RecommendationExportReport,
   RecommendationPerformanceList,
+  SentimentCrowdingReport,
+  SentimentReport,
   SecurityRankingItem,
   SecurityRankingResponse,
   SignalBacktestResponse,
@@ -110,5 +112,7 @@ export const api = {
   signalBacktest: (query: Query = {}) => request<SignalBacktestResponse>(`/signals/backtest${queryString(query)}`),
   signalFeatures: (query: Query = {}) => request<SignalFeatureReport>(`/signals/features${queryString(query)}`),
   signalCandidates: (query: Query = {}) => request<SignalCandidateReport>(`/signals/candidates${queryString(query)}`),
+  sentiment: (query: Query = {}) => request<SentimentReport>(`/sentiment${queryString(query)}`),
+  sentimentCrowding: (query: Query = {}) => request<SentimentCrowdingReport>(`/sentiment/crowding${queryString(query)}`),
   rerunTaskRun: (id: number) => request<{ task_run_id: number; task_type: number; task_key: string; status: string }>(`/admin/operations/runs/${id}/rerun`, { method: 'POST' }),
 }

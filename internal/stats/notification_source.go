@@ -8,8 +8,15 @@ import (
 	"time"
 )
 
-// eventSecurityJoin resolves events that stored a bare symbol plus market.
-const eventSecurityJoin = "LEFT JOIN security_master AS sm ON sm.ts_code = CASE WHEN re.symbol LIKE '%.%' THEN re.symbol ELSE CONCAT(re.symbol, '.', re.market) END"
+// eventSecurityMatch resolves events that stored a bare symbol plus market.
+const eventSecurityMatch = "sm.ts_code = CASE WHEN re.symbol LIKE '%.%' THEN re.symbol ELSE CONCAT(re.symbol, '.', re.market) END"
+
+// eventSecurityJoin keeps events whose symbol is not in the security master;
+// eventSecurityInnerJoin drops them.
+const (
+	eventSecurityJoin      = "LEFT JOIN security_master AS sm ON " + eventSecurityMatch
+	eventSecurityInnerJoin = "JOIN security_master AS sm ON " + eventSecurityMatch
+)
 
 // ConsensusCandidate is a symbol that several distinct bloggers recommended
 // long inside the requested recommendation-date range.
