@@ -57,6 +57,8 @@ type signalStats interface {
 	SignalOutcomes(ctx context.Context, positions []stats.SignalPosition, groups []stats.SignalGroup, windows []int, holdDays int, benchmark string) (*stats.SignalOutcomeReport, error)
 	FilterSignalPositions(ctx context.Context, history *stats.SignalHistory, positions []stats.SignalPosition, rule stats.SignalRule, lookbackDays int, firstMentionDays int) ([]stats.SignalPosition, error)
 	SignalFeatures(ctx context.Context, filter stats.SignalFeatureFilter) (*stats.SignalFeatureReport, error)
+	SentimentHeat(ctx context.Context, filter stats.SentimentFilter) (*stats.SentimentReport, error)
+	SentimentCrowding(ctx context.Context, filter stats.SentimentCrowdingFilter) (*stats.SentimentCrowdingReport, error)
 }
 
 // SignalService backs the signal page: today's digests and how pushed and

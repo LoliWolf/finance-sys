@@ -56,7 +56,7 @@ func TestSignalHistoryIsPointInTime(t *testing.T) {
 		(1,1,1,'600001','A_SHARE','SH','LONG',?,'观点甲','ACTIVE',10,0.8,'k1','2026-12-01 20:05:00'),
 		(2,2,2,'600001','A_SHARE','SH','LONG',?,'观点乙','ACTIVE',10,0.8,'k2','2026-12-03 10:05:00'),
 		(3,3,3,'600001','A_SHARE','SH','LONG',?,'观点丙','ACTIVE',10,0.8,'k3','2026-12-08 20:00:00')`, day("2026-12-01"), day("2026-12-02"), day("2026-12-01")).Error)
-	require.NoError(t, s.db.Exec(`INSERT INTO security_master VALUES('600001.SH','一号股份','')`).Error)
+	require.NoError(t, s.db.Exec(`INSERT INTO security_master(ts_code,name,sector_type) VALUES('600001.SH','一号股份','')`).Error)
 	for id, exit := range map[int]string{1: "2026-12-02", 2: "2026-12-03", 3: "2026-12-02"} {
 		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_event_window_metrics(id,recommendation_event_id,blogger_id,security_master_id,ts_code,symbol,security_name,asset_type,market,industry,sector_type,direction,recommend_date,window_days,status,reason_code,reason_message,quote_source,calc_version,entry_date,exit_date,direction_return_ratio,win_flag)
 			VALUES(?,?,?,1,'600001.SH','600001.SH','一号股份','STOCK','SH','','','LONG',?,1,'READY','','','TUSHARE','v4',?,?,0.02,1)`, id, id, id, day("2026-11-30"), day(exit), day(exit)).Error)
@@ -129,7 +129,7 @@ func insertTurnoverRun(t *testing.T, s *Service, firstID int, code string, last 
 func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
 	s := signalFixture(t)
 	require.NoError(t, s.db.Exec(`INSERT INTO bloggers VALUES(1,'甲','甲',''),(2,'乙','乙',''),(3,'丙','丙','')`).Error)
-	require.NoError(t, s.db.Exec(`INSERT INTO security_master VALUES('600001.SH','一号',''),('600002.SH','二号',''),('600003.SH','三号','')`).Error)
+	require.NoError(t, s.db.Exec(`INSERT INTO security_master(ts_code,name,sector_type,industry,asset_type) VALUES('600001.SH','一号','','软件服务','STOCK'),('600002.SH','二号','','软件服务','STOCK'),('600003.SH','三号','','半导体','STOCK')`).Error)
 	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions VALUES(1,3,1),(2,2,2),(5,4,5)`).Error)
 	for _, event := range []struct {
 		id, blogger          int
@@ -194,6 +194,8 @@ func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
 		require.Equal(t, count, buckets["participation"][label].SignalCount, label)
 	}
 	require.NotContains(t, buckets["participation"], "继续持有", "empty buckets are left out")
+	// Software led both look-backs; chips came second on 12-03.
+	require.Equal(t, 3, buckets["industry_heat"]["最热前 5"].SignalCount)
 	require.Equal(t, 1, buckets["volume_ratio"]["3 倍以上"].SignalCount, "the last bar before the entry traded 3x")
 	require.Equal(t, 2, buckets["volume_ratio"]["数据不足"].SignalCount)
 	require.Equal(t, 3, buckets["blogger_record"]["无记录"].SignalCount)
@@ -209,7 +211,7 @@ func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
 func TestFilterSignalPositionsJudgesWhatExisted(t *testing.T) {
 	s := signalFixture(t)
 	require.NoError(t, s.db.Exec(`INSERT INTO bloggers VALUES(1,'甲','甲',''),(2,'乙','乙',''),(3,'丙','丙','')`).Error)
-	require.NoError(t, s.db.Exec(`INSERT INTO security_master VALUES('600001.SH','一号',''),('600002.SH','二号','')`).Error)
+	require.NoError(t, s.db.Exec(`INSERT INTO security_master(ts_code,name,sector_type) VALUES('600001.SH','一号',''),('600002.SH','二号','')`).Error)
 	// Only blogger 3's document came through the Xueqiu desk.
 	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions VALUES(1,2,3)`).Error)
 	for _, event := range []struct {

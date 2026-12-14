@@ -1,24 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
-import {
-  Activity,
-  BarChart3,
-  BookOpenCheck,
-  BriefcaseBusiness,
-  ChevronRight,
-  ContactRound,
-  FileSearch,
-  FileQuestion,
-  Files,
-  Menu,
-  Orbit,
-  PanelLeftClose,
-  Radar,
-  SearchCode,
-  WalletCards,
-  X,
-} from 'lucide-vue-next'
+import { Activity, BarChart3, BookOpenCheck, BriefcaseBusiness, ChevronRight, ContactRound, FileQuestion, FileSearch, Files, Menu, Orbit, PanelLeftClose, Radar, SearchCode, Thermometer, WalletCards, X } from 'lucide-vue-next'
 import { api } from '../api/client'
 import { loadPerformanceMeta } from '../api/performanceMeta'
 
@@ -40,6 +23,7 @@ const navigation = [
   { to: '/document-reports', label: '文档报告', caption: '单篇追踪与导出', icon: Files },
   { to: '/securities', label: '标的视角', caption: '热度与收益分布', icon: Orbit },
   { to: '/signals', label: '信号回测', caption: '今日信号与推送回测', icon: Radar },
+  { to: '/sentiment', label: '市场情绪', caption: '行业拥挤度与之后走势', icon: Thermometer },
   { to: '/blogger-report', label: '博主报表', caption: '产出统计与批量拉黑', icon: ContactRound },
   { to: '/target-governance', label: '标的治理', caption: '未识别名字的映射与补分析', icon: FileQuestion },
   { to: '/simulation-trading', label: '模拟交易', caption: '账户、持仓与成交', icon: WalletCards },

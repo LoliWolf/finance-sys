@@ -125,6 +125,15 @@ type signalUnit struct {
 	// bloggerRecord is the best shrunk win rate among the unit's bloggers;
 	// nil when none of them had a closed window yet.
 	bloggerRecord *float64
+	// industryRank is the heat rank of the unit's industry over the
+	// look-back (0: nobody recommended it, or no industry is known). The
+	// crowding test also fills industryBloggers and industryHeat, the
+	// industry's share against its baseline share (nil for a newcomer or an
+	// unknown baseline, which industryBaselineKnown tells apart).
+	industryRank          int
+	industryBloggers      int
+	industryHeat          *float64
+	industryBaselineKnown bool
 }
 
 type signalUnitKey struct {
@@ -152,6 +161,10 @@ type signalMention struct {
 	TSCode        string
 	BloggerID     int64
 	RecommendDate time.Time
+	// Industry and AssetType come from the security master; empty when the
+	// symbol is not in it.
+	Industry  string
+	AssetType string
 }
 
 // signalRecord is one closed window of a blogger's record.
@@ -259,7 +272,7 @@ func (s *Service) SignalFeatures(ctx context.Context, filter SignalFeatureFilter
 	var mentions []signalMention
 	err = s.db.WithContext(ctx).
 		Table("recommendation_events AS re").
-		Select("COALESCE(sm.ts_code, re.symbol) AS ts_code, re.blogger_id, re.recommend_date").
+		Select("COALESCE(sm.ts_code, re.symbol) AS ts_code, re.blogger_id, re.recommend_date, COALESCE(sm.industry, '') AS industry, COALESCE(sm.asset_type, '') AS asset_type").
 		Joins(eventSecurityJoin).
 		Where("re.status <> ? AND re.direction = ?", "SUPERSEDED", "LONG").
 		Where("re.recommend_date >= ? AND re.recommend_date <= ?", from.AddDate(0, 0, -(filter.ConsensusLookbackDays+filter.FirstMentionDays)), to).
@@ -268,13 +281,21 @@ func (s *Service) SignalFeatures(ctx context.Context, filter SignalFeatureFilter
 		return nil, fmt.Errorf("load signal feature mentions: %w", err)
 	}
 	mentionsByCode := make(map[string][]signalMention)
+	var stockMentions []sentimentMention
+	industries := map[string]string{}
 	for _, mention := range mentions {
 		code := strings.ToUpper(mention.TSCode)
+		mention.RecommendDate = dateOnlyUTC(mention.RecommendDate)
+		if mention.AssetType == "STOCK" && mention.Industry != "" {
+			stockMentions = append(stockMentions, sentimentMention{RecommendDate: mention.RecommendDate, BloggerID: mention.BloggerID, TSCode: code, Industry: mention.Industry})
+			industries[code] = mention.Industry
+		}
 		if _, ok := seenCodes[code]; ok {
-			mention.RecommendDate = dateOnlyUTC(mention.RecommendDate)
 			mentionsByCode[code] = append(mentionsByCode[code], mention)
 		}
 	}
+	crowd := newIndustryCrowd(stockMentions)
+	ranksByAnchor := map[time.Time]map[string]int{}
 
 	var records []signalRecord
 	err = s.db.WithContext(ctx).
@@ -297,6 +318,15 @@ func (s *Service) SignalFeatures(ctx context.Context, filter SignalFeatureFilter
 	for _, unit := range list {
 		unit.price = tape.before(unit.tsCode, unit.entry)
 		unit.consensus, unit.firstMention = mentionFeatures(mentionsByCode[unit.tsCode], unit.anchor, filter.ConsensusLookbackDays, filter.FirstMentionDays)
+		if industry, ok := industries[unit.tsCode]; ok {
+			ranks, cached := ranksByAnchor[unit.anchor]
+			if !cached {
+				counts, _ := crowd.over(unit.anchor.AddDate(0, 0, -(filter.ConsensusLookbackDays-1)), unit.anchor)
+				ranks = industryRanks(counts)
+				ranksByAnchor[unit.anchor] = ranks
+			}
+			unit.industryRank = ranks[industry]
+		}
 		rates, ok := ratesByEntry[unit.entry]
 		if !ok {
 			rates = bloggerRatesAsOf(records, unit.entry, filter.RankingLookbackDays)
@@ -510,7 +540,7 @@ func signalFeatureDefs(filter SignalFeatureFilter, units []*signalUnit) []signal
 		}})
 	}
 
-	return []signalFeatureDef{
+	defs := []signalFeatureDef{
 		{key: "pre_return_5d", label: "买入前 5 日涨幅", description: "买入前最后 5 个交易日的复权涨幅。",
 			buckets: rangeBuckets([]float64{-0.05, 0, 0.05, 0.10, 0.20, 0.35}, []string{"跌超 5%", "跌 0~5%", "涨 0~5%", "涨 5~10%", "涨 10~20%", "涨 20~35%", "涨超 35%"}, price(func(p signalPriceFeatures) *float64 { return p.PreReturn5 }))},
 		{key: "pre_return_20d", label: "买入前 20 日涨幅", description: "买入前最后 20 个交易日的复权涨幅。",
@@ -529,12 +559,25 @@ func signalFeatureDefs(filter SignalFeatureFilter, units []*signalUnit) []signal
 				{key: "repeat", label: "此前有人推荐过", match: func(unit *signalUnit) bool { return !unit.firstMention }},
 			}},
 		{key: "source", label: "来源", description: "推荐来自哪个订阅台；多个来源都推荐时各算一次。", multi: true, buckets: sourceBuckets},
+		{key: "industry_heat", label: "所在行业热度", description: fmt.Sprintf("股票所在行业近 %d 天（截至最近一次推荐）看多的不同博主数在全部行业里的名次，与市场情绪页同口径；只对 A 股有意义。", filter.ConsensusLookbackDays),
+			buckets: industryRankBuckets("")},
 		{key: "confidence", label: "模型置信度", description: "推荐里模型给出的置信度，多条推荐取最高。",
 			buckets: rangeBuckets([]float64{0.7, 0.8, 0.9}, []string{"低于 0.7", "0.7~0.8", "0.8~0.9", "0.9 以上"}, confidence)},
 		{key: "participation", label: "参与类型", description: "抽取模型按作者的参与方式标注：本人买入、继续持有、明确推荐、观察或附条件、研报及资讯清单。这个字段上线前分析的推荐为未标注；多条推荐类型不同时各算一次。", multi: true, buckets: participationBuckets},
 		{key: "stance", label: "论点类型", description: "按论点用词关键字粗分（实际买入、持有、关注等），不是模型判断，会有错分；多条推荐类型不同时各算一次。", multi: true, buckets: stanceBuckets},
 		{key: "blogger_record", label: "博主近期胜率", description: recordDescription, buckets: recordBuckets},
 	}
+	if strings.ToUpper(filter.AssetType) == "A_SHARE" {
+		return defs
+	}
+	// Only A shares carry an industry.
+	kept := defs[:0]
+	for _, def := range defs {
+		if def.key != "industry_heat" {
+			kept = append(kept, def)
+		}
+	}
+	return kept
 }
 
 // rangeBuckets splits a numeric feature at the edges: bucket i holds values

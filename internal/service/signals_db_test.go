@@ -42,7 +42,7 @@ func signalServiceFixture(t *testing.T) (*SignalService, *gorm.DB, *time.Time) {
 		`CREATE TABLE recommendation_events(id INTEGER PRIMARY KEY, blogger_id INTEGER, source_document_id INTEGER, symbol TEXT, asset_type TEXT, market TEXT,
 			direction TEXT, recommend_date DATE, thesis TEXT, status TEXT, reference_price REAL, confidence REAL, dedupe_key TEXT, created_at DATETIME,
 			participation_type TEXT NOT NULL DEFAULT '')`,
-		`CREATE TABLE security_master(ts_code TEXT PRIMARY KEY, name TEXT, sector_type TEXT)`,
+		`CREATE TABLE security_master(ts_code TEXT PRIMARY KEY, name TEXT, sector_type TEXT, industry TEXT NOT NULL DEFAULT '', asset_type TEXT NOT NULL DEFAULT '', list_date DATE)`,
 		`CREATE TABLE recommendation_event_window_metrics(id INTEGER PRIMARY KEY, recommendation_event_id INTEGER, blogger_id INTEGER, security_master_id INTEGER,
 			ts_code TEXT, symbol TEXT, security_name TEXT, asset_type TEXT, market TEXT, industry TEXT, sector_type TEXT, direction TEXT, recommend_date DATE,
 			window_days INTEGER, status TEXT, reason_code TEXT, reason_message TEXT, quote_source TEXT, calc_version TEXT, entry_date DATE, entry_price REAL,
@@ -66,7 +66,7 @@ func signalServiceFixture(t *testing.T) (*SignalService, *gorm.DB, *time.Time) {
 		require.NoError(t, db.Exec(query, args...).Error)
 	}
 	exec(`INSERT INTO bloggers VALUES(1,'高手','高手',''),(2,'新手','新手',''),(3,'丙','丙',''),(4,'丁','丁',''),(5,'戊','戊','')`)
-	exec(`INSERT INTO security_master VALUES('600001.SH','一号',''),('600002.SH','二号',''),('600003.SH','三号',''),('600009.SH','九号',''),('510300.SH','沪深300ETF','')`)
+	exec(`INSERT INTO security_master(ts_code, name, sector_type) VALUES('600001.SH','一号',''),('600002.SH','二号',''),('600003.SH','三号',''),('600009.SH','九号',''),('510300.SH','沪深300ETF','')`)
 	sessions := []string{"2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07"}
 	quoteID := 1
 	for index, session := range sessions {

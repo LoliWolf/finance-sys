@@ -19,6 +19,8 @@ type signalService interface {
 	Backtest(context.Context, service.SignalBacktestRequest) (*service.SignalBacktestResponse, error)
 	Features(context.Context, service.SignalFeatureRequest) (*stats.SignalFeatureReport, error)
 	Candidates(context.Context, service.SignalCandidateRequest) (*service.SignalCandidateReport, error)
+	Sentiment(context.Context, service.SentimentRequest) (*stats.SentimentReport, error)
+	SentimentCrowding(context.Context, service.SentimentCrowdingRequest) (*stats.SentimentCrowdingReport, error)
 }
 
 // handleSignalsToday shows today's digests: pushed, or previewed until they go out.

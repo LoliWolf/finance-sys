@@ -1159,6 +1159,86 @@ export interface SignalFeatureReport {
   features: SignalFeature[]
 }
 
+// The sentiment board: every blogger's long A-share recommendations read as
+// one crowd over a look-back, against the same crowd over the baseline.
+export interface SentimentStockRef {
+  ts_code: string
+  name: string
+  bloggers: number
+}
+
+export interface SentimentIndustry {
+  industry: string
+  rank: number
+  bloggers: number
+  share: number
+  // null: the baseline had too few active bloggers to compare with.
+  baseline_share: number | null
+  // null with a baseline share of 0: nobody recommended the industry before.
+  heat_ratio: number | null
+  stock_count: number
+  top_stocks: SentimentStockRef[]
+  pre_return_5d: number | null
+}
+
+export interface SentimentStock {
+  ts_code: string
+  name: string
+  industry: string
+  bloggers: number
+  baseline_bloggers: number
+  sources: SignalSourceKey[]
+  // Bloggers per participation type; "unlabelled" counts those without one.
+  participation: Partial<Record<LabelledParticipationType | 'unlabelled', number>>
+  pre_return_5d: number | null
+  volume_ratio: number | null
+}
+
+export interface SentimentSector {
+  ts_code: string
+  name: string
+  sector_type: string
+  bloggers: number
+  baseline_bloggers: number
+}
+
+export interface SentimentDay {
+  date: string
+  bloggers: number
+  pairs: number
+  concentration: number | null
+}
+
+export interface SentimentReport {
+  date: string
+  lookback_days: number
+  baseline_days: number
+  window_from: string
+  baseline_from: string
+  baseline_to: string
+  active_bloggers: number
+  baseline_bloggers: number
+  pairs: number
+  concentration: number | null
+  baseline_concentration: number | null
+  industries: SentimentIndustry[]
+  stocks: SentimentStock[]
+  sectors: SentimentSector[]
+  timeline: SentimentDay[]
+}
+
+// Crowded industries against all industries bought the same session.
+export interface SentimentCrowdingReport {
+  date_from: string
+  date_to: string
+  window_days: number
+  lookback_days: number
+  baseline_days: number
+  split_date: string
+  overall: SignalFeatureBucket
+  features: SignalFeature[]
+}
+
 export type BloggerReportSource = 'ths' | 'eastmoney' | 'xueqiu' | 'openlist'
 export type BloggerCategory = 'RECOMMENDED' | 'NEVER_RECOMMENDED' | 'UNANALYZED' | 'NO_DOCS'
 
