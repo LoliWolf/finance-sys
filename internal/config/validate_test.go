@@ -579,11 +579,18 @@ func TestValidateCandidateRules(t *testing.T) {
 		"must set at least one condition":     func(rule *config.CandidateRuleConfig) { rule.MaxVolumeRatio = nil },
 		"max_volume_ratio must be in (0,100]": func(rule *config.CandidateRuleConfig) { zero := 0.0; rule.MaxVolumeRatio = &zero },
 		"sources must be ths":                 func(rule *config.CandidateRuleConfig) { rule.Sources = []string{"weibo"} },
+		"participation must be BUY":           func(rule *config.CandidateRuleConfig) { rule.Participation = []string{"buy"} },
 		"label must be 1-40":                  func(rule *config.CandidateRuleConfig) { rule.Label = " " },
 	} {
 		broken := breakRule(change)
 		require.ErrorContains(t, config.Validate(&broken), message)
 	}
+
+	participationOnly := breakRule(func(rule *config.CandidateRuleConfig) {
+		rule.MaxVolumeRatio = nil
+		rule.Participation = []string{"BUY", "HOLD"}
+	})
+	require.NoError(t, config.Validate(&participationOnly), "a participation filter is a condition")
 
 	broken := cfg
 	broken.Notifications.CandidateRules.WindowDays = 4

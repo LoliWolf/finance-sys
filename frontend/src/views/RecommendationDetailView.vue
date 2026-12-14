@@ -10,7 +10,7 @@ import MetricCard from '../components/MetricCard.vue'
 import StatePanel from '../components/StatePanel.vue'
 import PageExportButton from '../components/PageExportButton.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { adjustmentNote, assetTypeLabel, formatDate, formatNumber, formatPercent, marketLabel, returnTone, sectorTypeLabel } from '../utils/format'
+import { adjustmentNote, assetTypeLabel, formatDate, formatNumber, formatPercent, marketLabel, participationLabel, returnTone, sectorTypeLabel } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -112,6 +112,7 @@ watch(eventID, load)
         <div class="detail-meta">
           <span>{{ formatDate(detail.recommendation.recommend_date) }} 推荐</span>
           <span>{{ detail.recommendation.direction }}</span>
+          <span v-if="participationLabel(detail.recommendation.participation_type)">参与：{{ participationLabel(detail.recommendation.participation_type) }}</span>
 		  <span>{{ marketLabel(detail.recommendation.market) }} · {{ instrumentTypeLabel }}</span>
           <span>置信度 {{ formatPercent(detail.recommendation.confidence) }}</span>
           <span>{{ detail.recommendation.institution || '独立研究者' }}</span>

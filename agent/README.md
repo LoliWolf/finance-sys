@@ -104,6 +104,13 @@ Temperature is always sent, including `0`, and must be finite and in `[0,1]`.
 An omitted/empty extraction prompt retains the legacy instructions for old
 configurations; the example configuration contains the new semantics.
 
+Each raw intent also carries `participation_type`: how the author takes part
+in the target (`BUY`, `HOLD`, `RECOMMEND`, `WATCH` or `REPORT`). The
+instrument_resolution skill defines the values, so the definition ships with
+the schema that validates it instead of living in the Nacos prompt. A missing
+or unrecognised label is stored as `""` (unlabelled) with a response warning;
+it never fails the document, because the label only feeds statistics.
+
 Agent 0.1.2 refreshes the Nacos settings snapshot every 5 seconds on access.
 In-flight LLM clients keep their captured settings. Initial load fails closed;
 a later failed refresh retains the last verified snapshot, logs only the error

@@ -10,7 +10,7 @@ import { beginReportPrint } from '../utils/printReport'
 import MetricCard from '../components/MetricCard.vue'
 import PageHeader from '../components/PageHeader.vue'
 import StatePanel from '../components/StatePanel.vue'
-import { assetTypeLabel, formatDate, formatNumber, formatPercent, returnTone, sectorTypeLabel, truncate } from '../utils/format'
+import { assetTypeLabel, formatDate, formatNumber, formatPercent, participationLabel, returnTone, sectorTypeLabel, truncate } from '../utils/format'
 import { paginationItems } from '../utils/pagination'
 
 const router = useRouter()
@@ -227,13 +227,13 @@ onBeforeUnmount(() => {
         <header class="panel-header"><div><h2>推荐表现明细</h2><p>点击任意一行，查看完整价格路径、窗口指标和原始证据。</p></div><span class="muted">按推荐日倒序</span></header>
         <div v-if="data.items.length" class="table-wrap">
           <table class="data-table recommendation-ledger-table">
-			<thead><tr><th>推荐日</th><th>博主</th><th>标的</th><th>方向</th><th v-for="windowDays in windows" :key="windowDays">{{ windowDays }} 个交易日</th><th>观点摘要</th></tr></thead>
+			<thead><tr><th>推荐日</th><th>博主</th><th>标的</th><th>方向 / 参与</th><th v-for="windowDays in windows" :key="windowDays">{{ windowDays }} 个交易日</th><th>观点摘要</th></tr></thead>
             <tbody>
               <tr v-for="item in data.items" :key="item.recommendation_event_id" class="clickable" @click="router.push(`/recommendations/${item.recommendation_event_id}`)">
                 <td>{{ formatDate(item.recommend_date) }}</td>
                 <td><div class="identity-cell"><span class="avatar">{{ item.blogger_name.slice(0, 1) }}</span><span><strong>{{ item.blogger_name }}</strong><small>{{ item.institution || '独立研究者' }}</small></span></div></td>
 				<td><strong>{{ item.security_name || item.symbol }}</strong><br/><small class="mono muted">{{ item.ts_code || item.symbol }} · {{ item.asset_type === 'SECTOR' ? sectorTypeLabel(item.sector_type) : assetTypeLabel(item.asset_type) }}</small></td>
-                <td><span class="direction-pill" :class="item.direction.toLowerCase()">{{ item.direction === 'SHORT' ? '看空' : '看多' }}</span></td>
+                <td><span class="direction-pill" :class="item.direction.toLowerCase()">{{ item.direction === 'SHORT' ? '看空' : '看多' }}</span><span v-if="participationLabel(item.participation_type)" class="participation-chip" :class="item.participation_type.toLowerCase()">{{ participationLabel(item.participation_type) }}</span></td>
 				<td v-for="windowDays in windows" :key="windowDays" class="window-return-cell" :title="metricTitle(item, metricFor(item, windowDays), windowDays)">
                   <span class="return-value" :class="returnTone(visibleReturn(metricFor(item, windowDays)))">{{ formatPercent(visibleReturn(metricFor(item, windowDays))) }}</span>
                 </td>

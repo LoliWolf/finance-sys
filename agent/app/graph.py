@@ -142,6 +142,7 @@ def _extract_raw_intents_node(state: AgentGraphState) -> Dict:
     request = state["request"]
     chunks = [(chunk.chunk_index, chunk.text) for chunk in request.chunks]
     llm_client = LLMClient()
+    warnings = list(state.get("warnings", []))
     if llm_client.enabled():
         extraction = llm_client.extract_document(
             "\n\n".join(chunk.text for chunk in request.chunks),
@@ -150,12 +151,14 @@ def _extract_raw_intents_node(state: AgentGraphState) -> Dict:
         )
         raw_intents = extraction.raw_intents
         extracted_author = extraction.author
+        warnings.extend(extraction.warnings)
     else:
         raw_intents = extract_raw_intents(chunks, request.limits.max_intents)
         extracted_author = extract_first_author(chunks)
     return {
         "extracted_author": extracted_author,
         "raw_intents": raw_intents,
+        "warnings": warnings,
         "nodes": state.get("nodes", []) + ["extract_raw_intents"],
     }
 

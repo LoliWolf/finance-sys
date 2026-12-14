@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"finance-sys/internal/domain"
 	"finance-sys/internal/evaluation"
 )
 
@@ -107,17 +108,20 @@ type signalUnit struct {
 	tsCode string
 	entry  time.Time
 	// anchor is the latest recommend date of the unit's recommendations.
-	anchor       time.Time
-	ret          float64
-	excess       *float64
-	win          bool
-	bloggers     map[int64]struct{}
-	confidence   float64
-	sources      map[string]struct{}
-	stances      map[string]struct{}
-	price        signalPriceFeatures
-	consensus    int
-	firstMention bool
+	anchor     time.Time
+	ret        float64
+	excess     *float64
+	win        bool
+	bloggers   map[int64]struct{}
+	confidence float64
+	sources    map[string]struct{}
+	stances    map[string]struct{}
+	// participations holds the recommendations' participation types; "" is
+	// unlabelled.
+	participations map[string]struct{}
+	price          signalPriceFeatures
+	consensus      int
+	firstMention   bool
 	// bloggerRecord is the best shrunk win rate among the unit's bloggers;
 	// nil when none of them had a closed window yet.
 	bloggerRecord *float64
@@ -139,6 +143,7 @@ type signalFeatureMetricScan struct {
 	WinFlag               *bool
 	Confidence            float64
 	Thesis                string
+	ParticipationType     string
 	SourceType            int
 }
 
@@ -192,7 +197,7 @@ func (s *Service) SignalFeatures(ctx context.Context, filter SignalFeatureFilter
 	err = s.db.WithContext(ctx).
 		Table("recommendation_event_window_metrics AS m").
 		Select(`m.recommendation_event_id, re.blogger_id, m.ts_code, m.recommend_date, m.entry_date, m.direction_return_ratio,
-			m.excess_return_ratio, m.win_flag, re.confidence, SUBSTR(re.thesis, 1, 200) AS thesis, `+eventSourceTypeColumn).
+			m.excess_return_ratio, m.win_flag, re.confidence, SUBSTR(re.thesis, 1, 200) AS thesis, re.participation_type, `+eventSourceTypeColumn).
 		Joins("JOIN recommendation_events AS re ON re.id = m.recommendation_event_id").
 		Where("m.window_days = ? AND m.direction = ? AND m.status = ?", filter.WindowDays, "LONG", string(evaluation.StatusReady)).
 		Where("m.recommend_date >= ? AND m.recommend_date <= ?", from, to).
@@ -215,7 +220,8 @@ func (s *Service) SignalFeatures(ctx context.Context, filter SignalFeatureFilter
 			// The symbol's windows from one entry share the exit, so the first
 			// recommendation's outcome is the signal's.
 			unit = &signalUnit{tsCode: key.code, entry: key.entry, ret: *scan.DirectionReturnRatio, excess: scan.ExcessReturnRatio,
-				win: scan.WinFlag != nil && *scan.WinFlag, bloggers: map[int64]struct{}{}, sources: map[string]struct{}{}, stances: map[string]struct{}{}}
+				win: scan.WinFlag != nil && *scan.WinFlag, bloggers: map[int64]struct{}{}, sources: map[string]struct{}{}, stances: map[string]struct{}{},
+				participations: map[string]struct{}{}}
 			units[key] = unit
 			keys = append(keys, key)
 		}
@@ -226,6 +232,7 @@ func (s *Service) SignalFeatures(ctx context.Context, filter SignalFeatureFilter
 		unit.confidence = max(unit.confidence, scan.Confidence)
 		unit.sources[signalSourceKey(scan.SourceType)] = struct{}{}
 		unit.stances[signalStance(scan.Thesis)] = struct{}{}
+		unit.participations[scan.ParticipationType] = struct{}{}
 	}
 	if len(keys) == 0 {
 		report.Overall = SignalFeatureBucket{Key: "all", Label: "全部信号"}
@@ -486,6 +493,14 @@ func signalFeatureDefs(filter SignalFeatureFilter, units []*signalUnit) []signal
 			return ok
 		}})
 	}
+	participationBuckets := make([]signalBucketDef, 0, len(signalParticipations))
+	for _, participation := range signalParticipations {
+		value := participation.value
+		participationBuckets = append(participationBuckets, signalBucketDef{key: participation.key, label: participation.label, match: func(unit *signalUnit) bool {
+			_, ok := unit.participations[value]
+			return ok
+		}})
+	}
 	stanceBuckets := make([]signalBucketDef, 0, len(signalStances))
 	for _, stance := range signalStances {
 		key := stance.key
@@ -516,6 +531,7 @@ func signalFeatureDefs(filter SignalFeatureFilter, units []*signalUnit) []signal
 		{key: "source", label: "来源", description: "推荐来自哪个订阅台；多个来源都推荐时各算一次。", multi: true, buckets: sourceBuckets},
 		{key: "confidence", label: "模型置信度", description: "推荐里模型给出的置信度，多条推荐取最高。",
 			buckets: rangeBuckets([]float64{0.7, 0.8, 0.9}, []string{"低于 0.7", "0.7~0.8", "0.8~0.9", "0.9 以上"}, confidence)},
+		{key: "participation", label: "参与类型", description: "抽取模型按作者的参与方式标注：本人买入、继续持有、明确推荐、观察或附条件、研报及资讯清单。这个字段上线前分析的推荐为未标注；多条推荐类型不同时各算一次。", multi: true, buckets: participationBuckets},
 		{key: "stance", label: "论点类型", description: "按论点用词关键字粗分（实际买入、持有、关注等），不是模型判断，会有错分；多条推荐类型不同时各算一次。", multi: true, buckets: stanceBuckets},
 		{key: "blogger_record", label: "博主近期胜率", description: recordDescription, buckets: recordBuckets},
 	}
@@ -637,6 +653,17 @@ func signalBucketStats(def signalBucketDef, units []*signalUnit, dayMeans map[ti
 		bucket.Stable = bucket.SignalCount >= signalStableMinSignals && (positive || negative)
 	}
 	return bucket
+}
+
+// signalParticipations are the participation feature's buckets: key is the
+// bucket key, value the stored participation_type.
+var signalParticipations = []struct{ key, value, label string }{
+	{"BUY", string(domain.ParticipationTypeBuy), "本人买入"},
+	{"HOLD", string(domain.ParticipationTypeHold), "继续持有"},
+	{"RECOMMEND", string(domain.ParticipationTypeRecommend), "明确推荐"},
+	{"WATCH", string(domain.ParticipationTypeWatch), "观察/附条件"},
+	{"REPORT", string(domain.ParticipationTypeReport), "研报/资讯清单"},
+	{"unlabelled", string(domain.ParticipationTypeUnlabelled), "未标注"},
 }
 
 // Thesis stances, in the order signalStance checks them.

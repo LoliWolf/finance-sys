@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"finance-sys/internal/domain"
 )
 
 // SignalRule is a candidate rule over signals: a signal passes only when
@@ -26,13 +28,19 @@ type SignalRule struct {
 	// Sources keeps symbols recommended through one of these sources (the
 	// performance source keys); empty keeps all.
 	Sources []string `json:"sources,omitempty"`
+	// Participation keeps symbols with a recommendation of one of these
+	// participation types (BUY, HOLD, RECOMMEND, WATCH, REPORT) over the
+	// consensus look-back; empty keeps all. Recommendations analysed before
+	// the label existed are unlabelled and never pass.
+	Participation []string `json:"participation,omitempty"`
 }
 
 func (r SignalRule) Active() bool {
-	return r.MaxPreReturn5D != nil || r.MaxVolumeRatio != nil || r.MaxBloggers > 0 || r.FirstMentionOnly || len(r.Sources) > 0
+	return r.MaxPreReturn5D != nil || r.MaxVolumeRatio != nil || r.MaxBloggers > 0 || r.FirstMentionOnly || len(r.Sources) > 0 || len(r.Participation) > 0
 }
 
-// Validate rejects bounds no signal could meet and unknown sources.
+// Validate rejects bounds no signal could meet, unknown sources and unknown
+// participation types.
 func (r SignalRule) Validate() error {
 	switch {
 	case r.MaxPreReturn5D != nil && (*r.MaxPreReturn5D <= -1 || *r.MaxPreReturn5D > 10):
@@ -47,11 +55,16 @@ func (r SignalRule) Validate() error {
 			return fmt.Errorf("%w: unknown source %q", ErrInvalidFilter, key)
 		}
 	}
+	for _, value := range r.Participation {
+		if !domain.ParticipationType(value).Labelled() {
+			return fmt.Errorf("%w: unknown participation type %q", ErrInvalidFilter, value)
+		}
+	}
 	return nil
 }
 
 // accept judges one signal; a condition its data cannot settle fails it.
-func (r SignalRule) accept(price signalPriceFeatures, bloggers int, firstMention bool, sources map[string]struct{}) bool {
+func (r SignalRule) accept(price signalPriceFeatures, bloggers int, firstMention bool, sources map[string]struct{}, participations map[string]struct{}) bool {
 	if r.MaxPreReturn5D != nil && (price.PreReturn5 == nil || *price.PreReturn5 >= *r.MaxPreReturn5D) {
 		return false
 	}
@@ -64,11 +77,16 @@ func (r SignalRule) accept(price signalPriceFeatures, bloggers int, firstMention
 	if r.FirstMentionOnly && !firstMention {
 		return false
 	}
-	if len(r.Sources) == 0 {
+	return anyKey(r.Sources, sources) && anyKey(r.Participation, participations)
+}
+
+// anyKey passes when no key is asked for or the set holds one of them.
+func anyKey(keys []string, set map[string]struct{}) bool {
+	if len(keys) == 0 {
 		return true
 	}
-	for _, key := range r.Sources {
-		if _, ok := sources[key]; ok {
+	for _, key := range keys {
+		if _, ok := set[key]; ok {
 			return true
 		}
 	}
@@ -126,6 +144,7 @@ func (s *Service) FilterSignalPositions(ctx context.Context, history *SignalHist
 		windowFrom := day.AddDate(0, 0, -(lookbackDays - 1))
 		mentions := make([]signalMention, 0, len(byCode[code]))
 		sources := map[string]struct{}{}
+		participations := map[string]struct{}{}
 		for _, event := range byCode[code] {
 			if !asOf.available(event.AvailableAt) {
 				continue
@@ -134,10 +153,11 @@ func (s *Service) FilterSignalPositions(ctx context.Context, history *SignalHist
 			mentions = append(mentions, signalMention{TSCode: code, BloggerID: event.BloggerID, RecommendDate: date})
 			if !date.Before(windowFrom) && !date.After(day) {
 				sources[signalSourceKey(event.SourceType)] = struct{}{}
+				participations[event.ParticipationType] = struct{}{}
 			}
 		}
 		bloggers, firstMention := mentionFeatures(mentions, day, lookbackDays, firstMentionDays)
-		if rule.accept(tape.before(code, signalEntryDay(position.SentAt)), bloggers, firstMention, sources) {
+		if rule.accept(tape.before(code, signalEntryDay(position.SentAt)), bloggers, firstMention, sources, participations) {
 			kept = append(kept, position)
 		}
 	}

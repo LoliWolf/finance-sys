@@ -18,4 +18,5 @@ type PlanIntent struct {
 	Evidence           []EvidenceSpan     `json:"evidence"`
 	Risks              []string           `json:"risks"`
 	Confidence         float64            `json:"confidence"`
+	ParticipationType  ParticipationType  `json:"participation_type"`
 }

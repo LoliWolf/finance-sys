@@ -40,7 +40,8 @@ func signalServiceFixture(t *testing.T) (*SignalService, *gorm.DB, *time.Time) {
 		`CREATE TABLE bloggers(id INTEGER PRIMARY KEY, name TEXT, normalized_name TEXT, institution TEXT)`,
 		`CREATE TABLE documents(id INTEGER PRIMARY KEY, created_at DATETIME)`,
 		`CREATE TABLE recommendation_events(id INTEGER PRIMARY KEY, blogger_id INTEGER, source_document_id INTEGER, symbol TEXT, asset_type TEXT, market TEXT,
-			direction TEXT, recommend_date DATE, thesis TEXT, status TEXT, reference_price REAL, confidence REAL, dedupe_key TEXT, created_at DATETIME)`,
+			direction TEXT, recommend_date DATE, thesis TEXT, status TEXT, reference_price REAL, confidence REAL, dedupe_key TEXT, created_at DATETIME,
+			participation_type TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE security_master(ts_code TEXT PRIMARY KEY, name TEXT, sector_type TEXT)`,
 		`CREATE TABLE recommendation_event_window_metrics(id INTEGER PRIMARY KEY, recommendation_event_id INTEGER, blogger_id INTEGER, security_master_id INTEGER,
 			ts_code TEXT, symbol TEXT, security_name TEXT, asset_type TEXT, market TEXT, industry TEXT, sector_type TEXT, direction TEXT, recommend_date DATE,
@@ -84,7 +85,7 @@ func signalServiceFixture(t *testing.T) (*SignalService, *gorm.DB, *time.Time) {
 	}
 	event := func(id int, bloggerID int, symbol string, date string, arrivedAt string) {
 		exec(`INSERT INTO documents VALUES(?,?)`, id, arrive(arrivedAt))
-		exec(`INSERT INTO recommendation_events VALUES(?,?,?,?,'A_SHARE','SH','LONG',?,'观点','ACTIVE',10,0.8,?,?)`, id, bloggerID, id, symbol, signalDate(date), "key-"+symbol+"-"+date+"-"+string(rune('0'+bloggerID)), arrive(arrivedAt))
+		exec(`INSERT INTO recommendation_events VALUES(?,?,?,?,'A_SHARE','SH','LONG',?,'观点','ACTIVE',10,0.8,?,?,'')`, id, bloggerID, id, symbol, signalDate(date), "key-"+symbol+"-"+date+"-"+string(rune('0'+bloggerID)), arrive(arrivedAt))
 	}
 	// The top blogger's two closed winning articles and the rival's two losses.
 	for index, past := range []struct {

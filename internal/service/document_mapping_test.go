@@ -141,3 +141,24 @@ func TestParseRunHasAnalyzableTextRequiresNonBlankText(t *testing.T) {
 		Chunks: []domain.Chunk{{Index: 0, Text: "推荐新易盛"}},
 	}))
 }
+
+func TestCandidatePlanModelRoundTripKeepsParticipationType(t *testing.T) {
+	plan := domain.CandidatePlan{
+		Symbol:            "300502.SZ",
+		AssetType:         domain.AssetTypeAShare,
+		Market:            domain.MarketSZ,
+		Direction:         domain.TradeDirectionLong,
+		TradeDate:         time.Date(2026, 2, 3, 0, 0, 0, 0, time.UTC),
+		ParticipationType: domain.ParticipationTypeReport,
+		Status:            domain.CandidatePlanStatusNeedsReview,
+		Risks:             []string{},
+		Evidence:          []domain.EvidenceSpan{{ChunkIndex: 0, Text: "evidence"}},
+	}
+
+	model, err := candidatePlanToModel(plan)
+	require.NoError(t, err)
+	require.Equal(t, "REPORT", model.ParticipationType)
+	mapped, err := mapPlan(model)
+	require.NoError(t, err)
+	require.Equal(t, domain.ParticipationTypeReport, mapped.ParticipationType)
+}

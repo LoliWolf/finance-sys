@@ -127,3 +127,45 @@ const (
 	// ReferencePriceNotePriceMissingInText 表示原文中没有明确可用的参考价。
 	ReferencePriceNotePriceMissingInText ReferencePriceNote = "price_missing_in_text"
 )
+
+// ParticipationType 表示作者本人对推荐标的的参与方式，由抽取模型标注，只用于统计和展示，不影响交易参数。
+type ParticipationType string
+
+const (
+	// ParticipationTypeUnlabelled 表示未标注：参与类型上线前分析的推荐，或模型未给出可识别的类型。
+	ParticipationTypeUnlabelled ParticipationType = ""
+	// ParticipationTypeBuy 表示作者叙述本人当日或刚刚实际买入、建仓、加仓、补仓。
+	ParticipationTypeBuy ParticipationType = "BUY"
+	// ParticipationTypeHold 表示作者本人继续持有。
+	ParticipationTypeHold ParticipationType = "HOLD"
+	// ParticipationTypeRecommend 表示作者明确推荐或看好，但没有叙述本人买入或持有。
+	ParticipationTypeRecommend ParticipationType = "RECOMMEND"
+	// ParticipationTypeWatch 表示作者的观察名单或附条件、尚未执行的参与计划。
+	ParticipationTypeWatch ParticipationType = "WATCH"
+	// ParticipationTypeReport 表示推荐出自研报、机构观点或资讯汇总清单，而非作者个人的操作或判断。
+	ParticipationTypeReport ParticipationType = "REPORT"
+)
+
+// ParticipationTypes 按参与程度从强到弱列出全部已标注类型。
+var ParticipationTypes = []ParticipationType{
+	ParticipationTypeBuy,
+	ParticipationTypeHold,
+	ParticipationTypeRecommend,
+	ParticipationTypeWatch,
+	ParticipationTypeReport,
+}
+
+// Labelled 判断是否为已标注的参与类型。
+func (p ParticipationType) Labelled() bool {
+	for _, item := range ParticipationTypes {
+		if p == item {
+			return true
+		}
+	}
+	return false
+}
+
+// Valid 接受已标注类型或未标注的空值。
+func (p ParticipationType) Valid() bool {
+	return p == ParticipationTypeUnlabelled || p.Labelled()
+}

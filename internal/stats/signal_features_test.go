@@ -223,16 +223,23 @@ func TestSignalRuleJudgesWhatWasKnown(t *testing.T) {
 	quiet, run := 1.5, 0.1
 	price := signalPriceFeatures{PreReturn5: &run, VolumeRatio: &quiet}
 	ths := map[string]struct{}{"ths": {}}
-	require.True(t, rule.accept(price, 3, true, ths))
-	require.False(t, rule.accept(price, 4, true, ths), "too many bloggers")
-	require.False(t, rule.accept(price, 1, false, ths), "mentioned before")
-	require.False(t, rule.accept(price, 1, true, map[string]struct{}{"eastmoney": {}}), "another source")
-	require.False(t, rule.accept(signalPriceFeatures{VolumeRatio: &quiet}, 1, true, ths), "an unknown run-up fails the cap")
+	require.True(t, rule.accept(price, 3, true, ths, nil))
+	require.False(t, rule.accept(price, 4, true, ths, nil), "too many bloggers")
+	require.False(t, rule.accept(price, 1, false, ths, nil), "mentioned before")
+	require.False(t, rule.accept(price, 1, true, map[string]struct{}{"eastmoney": {}}, nil), "another source")
+	require.False(t, rule.accept(signalPriceFeatures{VolumeRatio: &quiet}, 1, true, ths, nil), "an unknown run-up fails the cap")
 	hot := 2.0
-	require.False(t, rule.accept(signalPriceFeatures{PreReturn5: &run, VolumeRatio: &hot}, 1, true, ths), "the cap is exclusive")
+	require.False(t, rule.accept(signalPriceFeatures{PreReturn5: &run, VolumeRatio: &hot}, 1, true, ths, nil), "the cap is exclusive")
 
 	require.False(t, SignalRule{}.Active())
-	require.True(t, SignalRule{}.accept(signalPriceFeatures{}, 99, false, nil))
+	require.True(t, SignalRule{}.accept(signalPriceFeatures{}, 99, false, nil, nil))
+	bought := SignalRule{Participation: []string{"BUY", "HOLD"}}
+	require.True(t, bought.Active())
+	require.NoError(t, bought.Validate())
+	require.True(t, bought.accept(price, 1, false, nil, map[string]struct{}{"HOLD": {}, "": {}}))
+	require.False(t, bought.accept(price, 1, false, nil, map[string]struct{}{"WATCH": {}, "": {}}), "another type")
+	require.ErrorIs(t, SignalRule{Participation: []string{"hold"}}.Validate(), ErrInvalidFilter)
+	require.ErrorIs(t, SignalRule{Participation: []string{""}}.Validate(), ErrInvalidFilter, "unlabelled is not a rule")
 	bad := -1.0
 	require.ErrorIs(t, SignalRule{MaxPreReturn5D: &bad}.Validate(), ErrInvalidFilter)
 	require.ErrorIs(t, SignalRule{MaxVolumeRatio: &bad}.Validate(), ErrInvalidFilter)

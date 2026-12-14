@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"finance-sys/internal/domain"
 )
 
 func Validate(cfg *Config) error {
@@ -480,13 +482,16 @@ func validateCandidateRules(candidates CandidateRulesConfig, require func(bool, 
 		require(knownBase, name+".base must be pool, consensus or top_blogger")
 		_, err := time.Parse(time.DateOnly, rule.FrozenFrom)
 		require(err == nil, name+".frozen_from must be YYYY-MM-DD")
-		require(rule.MaxPreReturn5D != nil || rule.MaxVolumeRatio != nil || rule.MaxBloggers > 0 || rule.FirstMentionOnly || len(rule.Sources) > 0, name+" must set at least one condition")
+		require(rule.MaxPreReturn5D != nil || rule.MaxVolumeRatio != nil || rule.MaxBloggers > 0 || rule.FirstMentionOnly || len(rule.Sources) > 0 || len(rule.Participation) > 0, name+" must set at least one condition")
 		require(rule.MaxPreReturn5D == nil || (*rule.MaxPreReturn5D > -1 && *rule.MaxPreReturn5D <= 10), name+".max_pre_return_5d must be in (-1,10]")
 		require(rule.MaxVolumeRatio == nil || (*rule.MaxVolumeRatio > 0 && *rule.MaxVolumeRatio <= 100), name+".max_volume_ratio must be in (0,100]")
 		require(rule.MaxBloggers >= 0, name+".max_bloggers must not be negative")
 		for _, source := range rule.Sources {
 			_, known := candidateSources[source]
 			require(known, name+".sources must be ths, eastmoney, xueqiu, openlist or manual")
+		}
+		for _, participation := range rule.Participation {
+			require(domain.ParticipationType(participation).Labelled(), name+".participation must be BUY, HOLD, RECOMMEND, WATCH or REPORT")
 		}
 	}
 }

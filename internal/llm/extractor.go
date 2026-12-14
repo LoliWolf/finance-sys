@@ -397,6 +397,9 @@ func normalizeAndMergeIntents(intents []domain.PlanIntent) ([]domain.PlanIntent,
 		if intent.Confidence > current.Confidence {
 			current.Confidence = intent.Confidence
 		}
+		if current.ParticipationType == domain.ParticipationTypeUnlabelled {
+			current.ParticipationType = intent.ParticipationType
+		}
 		current.Risks = appendUniqueStrings(current.Risks, intent.Risks, 5)
 		current.Evidence = appendUniqueEvidence(current.Evidence, intent.Evidence, 4)
 		merged[key] = current
@@ -425,6 +428,9 @@ func ValidateIntent(intent domain.PlanIntent) error {
 	if intent.Confidence <= 0 || intent.Confidence > 1 {
 		return fmt.Errorf("confidence must be in (0,1]")
 	}
+	if !intent.ParticipationType.Valid() {
+		return fmt.Errorf("participation_type %q is not a known participation type", intent.ParticipationType)
+	}
 	return nil
 }
 
@@ -441,6 +447,7 @@ func normalizeIntent(intent domain.PlanIntent) domain.PlanIntent {
 	intent.Market = inferMarket(intent.Symbol)
 	intent.Thesis = summarizeLine(intent.Thesis)
 	intent.ReferencePriceNote = domain.ReferencePriceNote(strings.TrimSpace(string(intent.ReferencePriceNote)))
+	intent.ParticipationType = domain.ParticipationType(strings.ToUpper(strings.TrimSpace(string(intent.ParticipationType))))
 	if intent.ReferencePrice > 0 && intent.ReferencePriceNote == "" {
 		intent.ReferencePriceNote = domain.ReferencePriceNoteExplicitPriceMention
 	}

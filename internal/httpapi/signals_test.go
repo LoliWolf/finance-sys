@@ -41,7 +41,7 @@ func TestSignalBacktestReadsTheCandidateRule(t *testing.T) {
 	fake := &fakeSignalService{}
 	s := &Server{signals: fake}
 	recorder := httptest.NewRecorder()
-	s.handleSignalBacktest(recorder, httptest.NewRequest(http.MethodGet, "/signals/backtest?hold_days=5&rule_max_pre_return_5d=0.2&rule_max_volume_ratio=0.8&rule_max_bloggers=4&rule_first_mention=true&rule_sources=THS,%20xueqiu,", nil))
+	s.handleSignalBacktest(recorder, httptest.NewRequest(http.MethodGet, "/signals/backtest?hold_days=5&rule_max_pre_return_5d=0.2&rule_max_volume_ratio=0.8&rule_max_bloggers=4&rule_first_mention=true&rule_sources=THS,%20xueqiu,&rule_participation=buy,%20HOLD,", nil))
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	rule := fake.backtest.Rule
 	require.InDelta(t, 0.2, *rule.MaxPreReturn5D, 1e-12)
@@ -49,6 +49,7 @@ func TestSignalBacktestReadsTheCandidateRule(t *testing.T) {
 	require.Equal(t, 4, rule.MaxBloggers)
 	require.True(t, rule.FirstMentionOnly)
 	require.Equal(t, []string{"ths", "xueqiu"}, rule.Sources)
+	require.Equal(t, []string{"BUY", "HOLD"}, rule.Participation)
 	require.Equal(t, 5, fake.backtest.HoldDays)
 
 	for _, query := range []string{"rule_first_mention=maybe", "rule_max_volume_ratio=lots", "rule_max_bloggers=x"} {

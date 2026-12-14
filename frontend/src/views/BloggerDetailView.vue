@@ -11,7 +11,7 @@ import StatePanel from '../components/StatePanel.vue'
 import PageExportButton from '../components/PageExportButton.vue'
 import { useReportScope } from '../reports/useReportScope'
 import StatusBadge from '../components/StatusBadge.vue'
-import { formatDate, formatInterval, formatNumber, formatPercent, returnTone, truncate } from '../utils/format'
+import { formatDate, formatInterval, formatNumber, formatPercent, participationLabel, returnTone, truncate } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -157,7 +157,7 @@ onMounted(initialize)
                 <tr v-for="item in recommendations.items" :key="item.recommendation_event_id" class="clickable" @click="router.push(`/recommendations/${item.recommendation_event_id}`)">
                   <td>{{ formatDate(item.recommend_date) }}</td>
                   <td><div class="identity-cell"><span class="avatar">{{ item.security_name?.slice(0, 1) || '?' }}</span><span><strong>{{ item.security_name || item.symbol }}</strong><small class="mono">{{ item.ts_code || item.symbol }}</small></span></div></td>
-                  <td style="max-width: 280px; white-space: normal">{{ truncate(item.thesis, 55) }}</td>
+                  <td style="max-width: 280px; white-space: normal"><span v-if="participationLabel(item.participation_type)" class="participation-chip" :class="item.participation_type.toLowerCase()">{{ participationLabel(item.participation_type) }}</span>{{ truncate(item.thesis, 55) }}</td>
                   <td><StatusBadge :status="item.status" /></td>
                   <td><span class="return-value" :class="returnTone(item.direction_return_ratio)">{{ formatPercent(item.direction_return_ratio) }}</span></td>
                   <td><span class="return-value" :class="returnTone(item.excess_return_ratio)">{{ formatPercent(item.excess_return_ratio) }}</span></td>

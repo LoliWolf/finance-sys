@@ -262,6 +262,15 @@ func TestValidateIntentRejectsInvalidStructuredOutput(t *testing.T) {
 	}), "confidence must be in (0,1]")
 }
 
+func TestValidateIntentChecksParticipationType(t *testing.T) {
+	intent := domain.PlanIntent{Symbol: "600519.SH", Direction: domain.TradeDirectionLong, Thesis: "supported by text", Confidence: 0.8}
+	require.NoError(t, llm.ValidateIntent(intent))
+	intent.ParticipationType = domain.ParticipationTypeWatch
+	require.NoError(t, llm.ValidateIntent(intent))
+	intent.ParticipationType = "LONG"
+	require.ErrorContains(t, llm.ValidateIntent(intent), `participation_type "LONG"`)
+}
+
 func TestValidateIntentAcceptsRawInstrumentTextAfterM3(t *testing.T) {
 	for _, symbol := range []string{"CPO板块", "A股贵金属个股", "CPO板块.SZ", "新易盛"} {
 		t.Run(symbol, func(t *testing.T) {

@@ -301,7 +301,7 @@ func (s *Service) recommendationPerformanceList(ctx context.Context, filter Filt
 	selectSQL := `
 		m.recommendation_event_id, m.blogger_id, b.name AS blogger_name, b.institution,
 			re.source_document_id, m.ts_code, m.symbol, m.security_name, m.asset_type, m.market, m.industry, m.sector_type,
-		m.direction, m.recommend_date, re.thesis, m.window_days, m.status, m.reason_code, m.reason_message,
+		m.direction, m.recommend_date, re.participation_type, re.thesis, m.window_days, m.status, m.reason_code, m.reason_message,
 		m.entry_date, m.entry_price, m.exit_date, m.exit_close_price, m.adjustment_factor, m.direction_return_ratio,
 		m.benchmark_return_ratio, m.excess_return_ratio,
 		m.max_favorable_return_ratio, m.max_adverse_return_ratio, m.max_drawdown_ratio, m.win_flag`
@@ -350,7 +350,7 @@ func (s *Service) recommendationLedger(ctx context.Context, filter Filter, expor
 	selectSQL := `
 		re.id AS recommendation_event_id, re.blogger_id, b.name AS blogger_name, b.institution,
 		COALESCE(sm.ts_code, '') AS ts_code, re.symbol, COALESCE(sm.name, '') AS security_name,
-			re.asset_type, re.market, COALESCE(sm.sector_type, '') AS sector_type, re.direction, re.recommend_date, re.thesis`
+			re.asset_type, re.market, COALESCE(sm.sector_type, '') AS sector_type, re.direction, re.recommend_date, re.participation_type, re.thesis`
 	if err := base.Select(selectSQL).
 		Order("re.recommend_date DESC, re.id DESC").
 		Limit(filter.Limit).
@@ -398,7 +398,7 @@ func (s *Service) RecommendationDetail(ctx context.Context, eventID int64) (*Rec
 		Select(`re.id AS recommendation_event_id, re.blogger_id, b.name AS blogger_name, b.institution,
 			re.source_document_id, COALESCE(d.title, '') AS document_title, COALESCE(d.file_name, '') AS document_file_name,
 			re.symbol, re.asset_type, re.market, COALESCE(sm.sector_type, '') AS sector_type, re.direction, re.recommend_date, re.reference_price,
-			re.confidence, re.status AS recommendation_status, re.thesis`).
+			re.confidence, re.status AS recommendation_status, re.participation_type, re.thesis`).
 		Joins("JOIN bloggers AS b ON b.id = re.blogger_id").
 		Joins("LEFT JOIN documents AS d ON d.id = re.source_document_id").
 		Joins("LEFT JOIN security_master AS sm ON sm.ts_code = CASE WHEN re.symbol LIKE '%.%' THEN re.symbol ELSE CONCAT(re.symbol, '.', re.market) END").

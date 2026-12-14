@@ -1,3 +1,5 @@
+import type { LabelledParticipationType } from '../api/types'
+
 export function formatPercent(value: number | null | undefined, digits = 1) {
   if (value === null || value === undefined || Number.isNaN(value)) return '—'
   return `${(value * 100).toFixed(digits)}%`
@@ -61,6 +63,20 @@ export function truncate(value: string, length = 48) {
 export function assetTypeLabel(value: string | null | undefined) {
   const labels: Record<string, string> = { STOCK: 'A 股', A_SHARE: 'A 股', ETF: 'ETF', SECTOR: '板块指数', HK_STOCK: '港股' }
   return labels[(value || '').toUpperCase()] || value || '未分类'
+}
+
+// The labelled participation types, strongest commitment first.
+export const participationOptions: { key: LabelledParticipationType; label: string }[] = [
+  { key: 'BUY', label: '买入' },
+  { key: 'HOLD', label: '持有' },
+  { key: 'RECOMMEND', label: '推荐' },
+  { key: 'WATCH', label: '观察' },
+  { key: 'REPORT', label: '研报' },
+]
+
+// '' for an unlabelled recommendation, which views leave blank.
+export function participationLabel(value: string | null | undefined) {
+  return participationOptions.find((option) => option.key === value)?.label || ''
 }
 
 export function marketLabel(value: string | null | undefined) {

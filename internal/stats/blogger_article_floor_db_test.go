@@ -20,7 +20,7 @@ func TestBloggerRankingArticleFloorAndArticleWinRateSort(t *testing.T) {
 		if !win {
 			flag, ret = 0, -0.05
 		}
-		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_events VALUES(?,?,?,'600000.SH','A_SHARE','SH','LONG',?,'观点','ACTIVE',10,0.8)`, eventID, bloggerID, documentID, date).Error)
+		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_events VALUES(?,?,?,'600000.SH','A_SHARE','SH','LONG',?,'观点','ACTIVE',10,0.8,'')`, eventID, bloggerID, documentID, date).Error)
 		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_event_window_metrics(id,recommendation_event_id,blogger_id,security_master_id,ts_code,symbol,security_name,asset_type,market,industry,sector_type,direction,recommend_date,window_days,status,reason_code,reason_message,quote_source,calc_version,raw_return_ratio,direction_return_ratio,win_flag) VALUES(?,?,?,0,'600000.SH','600000.SH','证券','A_SHARE','SH','行业','','LONG',?,5,'READY','','','TUSHARE','v4',?,?,?)`,
 			eventID, eventID, bloggerID, date, ret, ret, flag).Error)
 	}

@@ -33,6 +33,7 @@ type historyEvent struct {
 	RecommendDate         time.Time
 	Thesis                string
 	Confidence            float64
+	ParticipationType     string
 	// SourceType is the document's ingestion source; 0 is a manual upload.
 	SourceType  int
 	AvailableAt time.Time
@@ -80,7 +81,7 @@ func (s *Service) LoadSignalHistory(ctx context.Context, from time.Time, to time
 		Table("recommendation_events AS re").
 		Select(`re.id AS recommendation_event_id, re.blogger_id, b.name AS blogger_name, re.dedupe_key,
 			COALESCE(sm.ts_code, re.symbol) AS ts_code, COALESCE(sm.name, '') AS security_name, re.asset_type,
-			re.recommend_date, SUBSTR(re.thesis, 1, 64) AS thesis, re.confidence, `+eventSourceTypeColumn+`,
+			re.recommend_date, SUBSTR(re.thesis, 1, 64) AS thesis, re.confidence, re.participation_type, `+eventSourceTypeColumn+`,
 			re.created_at AS available_at`).
 		Joins("JOIN bloggers AS b ON b.id = re.blogger_id").
 		Joins(eventSecurityJoin).

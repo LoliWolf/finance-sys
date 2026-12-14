@@ -7,7 +7,7 @@ vi.mock('../api/client', () => ({ api: mocks }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 
 function item(id: number) {
-  return { recommendation_event_id: id, blogger_id: 1, blogger_name: '研究员甲', institution: '机构', ts_code: '600001.SH', symbol: '600001', security_name: '示例标的', asset_type: 'A_SHARE', market: 'SH', sector_type: '', direction: 'SHORT', recommend_date: '2026-09-01T00:00:00Z', thesis: `完整观点 ${id} ` + '这是不能截断的原始观点摘要。'.repeat(12), windows: [5,10,30,90].map((days) => ({ window_days: days, status: days === 5 ? 'READY' : 'PENDING', return_ratio: days === 5 ? -0.2 : null, reason_code: '', reason_message: '' })) }
+  return { recommendation_event_id: id, blogger_id: 1, blogger_name: '研究员甲', institution: '机构', ts_code: '600001.SH', symbol: '600001', security_name: '示例标的', asset_type: 'A_SHARE', market: 'SH', sector_type: '', direction: 'SHORT', recommend_date: '2026-09-01T00:00:00Z', participation_type: id === 1 ? 'BUY' : '', thesis: `完整观点 ${id} ` + '这是不能截断的原始观点摘要。'.repeat(12), windows: [5,10,30,90].map((days) => ({ window_days: days, status: days === 5 ? 'READY' : 'PENDING', return_ratio: days === 5 ? -0.2 : null, reason_code: '', reason_message: '' })) }
 }
 function report() {
   return { generated_at: '2026-09-12T03:00:00Z', data_as_of: '2026-09-11T00:00:00Z', quote_source: 'TUSHARE', calc_version: 'v3', filters: {}, total: 60, max_items: 2000, blogger_count: 1, security_count: 1, windows: [5,10,30,90], summary: [{window_days:5,sample_count:60,evaluated_count:60,pending_count:0,unavailable_count:0,rise_count:0,rise_rate:0,avg_return_ratio:-0.2}], bloggers: [], items: Array.from({length:60},(_,i)=>item(i+1)) }
@@ -54,6 +54,14 @@ describe('recommendation ledger export', () => {
     expect(document.body.classList.contains('document-report-printing')).toBe(false)
     expect(wrapper.find('.recommendation-export-report').exists()).toBe(false)
     expect(wrapper.get('[data-testid="export-recommendations"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('labels the participation type and leaves unlabelled rows blank', async () => {
+    const wrapper = render()
+    await flushPromises()
+    const chips = wrapper.findAll('.recommendation-ledger-table .participation-chip')
+    expect(chips.map((chip) => chip.text())).toEqual(['买入'])
+    expect(chips[0].classes()).toContain('buy')
   })
 
   it('requires edited filters to be applied before exporting them', async () => {

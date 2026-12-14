@@ -160,3 +160,16 @@ func recommendationTestPlan() domain.CandidatePlan {
 		RuleVersion:    "rules-v2",
 	}
 }
+
+func TestRecommendationEventsCarryParticipationType(t *testing.T) {
+	blogger := &db_model.Blogger{ID: 3, Name: "Alice", NormalizedName: "alice", Institution: "Research"}
+	plan := recommendationTestPlan()
+	plan.ParticipationType = domain.ParticipationTypeHold
+	fromPlan := recommendationEventFromPlan(domain.Document{ID: 7}, plan, blogger)
+	require.Equal(t, "HOLD", fromPlan.ParticipationType)
+	require.Equal(t, domain.ParticipationTypeHold, mapRecommendationEvent(fromPlan, blogger, nil).ParticipationType)
+
+	intent := domain.TrackablePlanIntent{TSCode: "BK1128.DC", AssetType: domain.AssetTypeSector, Market: domain.MarketDC, Direction: domain.TradeDirectionLong, Confidence: 0.8, Thesis: "回踩再看", ParticipationType: domain.ParticipationTypeWatch}
+	fromIntent := recommendationEventFromTrackedIntent(domain.Document{ID: 7}, *blogger, 9, intent, time.Date(2026, 8, 8, 0, 0, 0, 0, time.UTC), 16)
+	require.Equal(t, "WATCH", fromIntent.ParticipationType)
+}

@@ -144,6 +144,7 @@ export interface RecommendationPerformanceItem {
   sector_type: string
   direction: string
   recommend_date: string
+  participation_type: ParticipationType
   thesis: string
   window_days: number
   status: MetricStatus
@@ -190,6 +191,7 @@ export interface RecommendationLedgerItem {
   sector_type: string
   direction: string
   recommend_date: string
+  participation_type: ParticipationType
   thesis: string
   windows: RecommendationWindowReturn[]
 }
@@ -296,6 +298,7 @@ export interface RecommendationContext {
   reference_price: number
   confidence: number
   recommendation_status: string
+  participation_type: ParticipationType
   thesis: string
   evidence: Array<{ chunk_index: number; text: string }>
 }
@@ -550,6 +553,7 @@ export interface DocumentReportRecommendation {
   reference_price: number
   confidence: number
   recommendation_status: string
+  participation_type: ParticipationType
   thesis: string
   evidence: Array<{ chunk_index: number; text: string }>
   windows: DocumentReportWindowMetric[]
@@ -1030,6 +1034,11 @@ export interface SignalVersusStats {
   diff_upper: number | null
 }
 
+// How the author takes part in a recommendation, as the extraction labels
+// it; '' is unlabelled (analysed before the label existed).
+export type ParticipationType = '' | 'BUY' | 'HOLD' | 'RECOMMEND' | 'WATCH' | 'REPORT'
+export type LabelledParticipationType = Exclude<ParticipationType, ''>
+
 export type SignalSourceKey = 'ths' | 'eastmoney' | 'xueqiu' | 'openlist' | 'manual'
 
 // A candidate rule: a signal passes only when every set condition holds on
@@ -1040,6 +1049,7 @@ export interface SignalRule {
   max_bloggers?: number
   first_mention_only?: boolean
   sources?: SignalSourceKey[]
+  participation?: LabelledParticipationType[]
 }
 
 export interface SignalBacktestParams {
