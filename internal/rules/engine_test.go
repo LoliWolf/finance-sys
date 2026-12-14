@@ -99,3 +99,19 @@ func TestGeneratePlanNeedsReviewWithoutReferencePrice(t *testing.T) {
 	require.Equal(t, 0.0, plan.EntryPrice)
 	require.Contains(t, plan.PricingNote, "missing explicit price")
 }
+
+// The participation type rides along for statistics; trading parameters are
+// the same whatever it says.
+func TestGenerateCarriesParticipationTypeWithoutChangingParameters(t *testing.T) {
+	engine := rules.New(nil)
+	cfg := config.RulesConfig{Version: "rules-v2", Strategy: config.RuleStrategyTextReferencePrice, MaxPositionPct: 0.1, DefaultStopLossPct: 0.03, DefaultTakeProfitPct: 0.06, MinConfidence: 0.65}
+	intent := domain.TrackablePlanIntent{TSCode: "600519.SH", AssetType: domain.AssetTypeAShare, Market: domain.MarketSH, Direction: domain.TradeDirectionLong, ReferencePrice: 100, Confidence: 0.8, Thesis: "渠道改善"}
+	day := time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC)
+	unlabelled := engine.Generate(intent, cfg, day, 2)
+	intent.ParticipationType = domain.ParticipationTypeBuy
+	bought := engine.Generate(intent, cfg, day, 2)
+
+	require.Equal(t, domain.ParticipationTypeBuy, bought.ParticipationType)
+	bought.ParticipationType = domain.ParticipationTypeUnlabelled
+	require.Equal(t, unlabelled, bought)
+}

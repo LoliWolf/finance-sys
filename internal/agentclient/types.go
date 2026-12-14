@@ -67,6 +67,7 @@ type AgentRawIntent struct {
 	Evidence           []domain.EvidenceSpan     `json:"evidence"`
 	Risks              []string                  `json:"risks"`
 	Confidence         float64                   `json:"confidence"`
+	ParticipationType  domain.ParticipationType  `json:"participation_type"`
 }
 
 type AgentCandidatePlanInput struct {
@@ -80,6 +81,7 @@ type AgentCandidatePlanInput struct {
 	Evidence           []domain.EvidenceSpan     `json:"evidence"`
 	Risks              []string                  `json:"risks"`
 	Confidence         float64                   `json:"confidence"`
+	ParticipationType  domain.ParticipationType  `json:"participation_type"`
 }
 
 type AgentSecurity struct {

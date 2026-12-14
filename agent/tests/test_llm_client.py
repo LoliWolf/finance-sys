@@ -630,3 +630,60 @@ def test_llm_client_normalizes_raw_symbol_with_hong_kong_code():
     intents = client.extract_raw_intents("recommend 腾讯控股(00700.HK)", max_intents=5)
 
     assert intents[0].raw_symbol == "00700.HK"
+
+
+def test_llm_client_normalizes_participation_types_and_warns_on_slips():
+    requests = []
+
+    def intent(index, **extra):
+        return {
+            "intent_id": f"intent-{index}",
+            "raw_symbol": f"60000{index}.SH",
+            "direction": "LONG",
+            "reference_price": 0,
+            "reference_price_note": "price_missing_in_text",
+            "thesis": "source text supports recommendation",
+            "evidence": [{"chunk_index": 0, "text": "source evidence"}],
+            "risks": [],
+            "confidence": 0.8,
+            **extra,
+        }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content.decode("utf-8")))
+        items = [
+            intent(1, participation_type=" hold "),
+            intent(2),
+            intent(3, participation_type="买入"),
+            intent(4, participation_type=""),
+            intent(5, participation_type="REPORT"),
+        ]
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({"raw_intents": items})}}]})
+
+    client = LLMClient(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+
+    extraction = client.extract_document("source", max_intents=0)
+
+    assert [item.participation_type for item in extraction.raw_intents] == ["HOLD", "", "", "", "REPORT"]
+    assert extraction.warnings == [
+        "participation_type missing on 2 of 5 raw intents; recorded as unlabelled",
+        "raw_intents[2] participation_type '买入' is not one of BUY, HOLD, RECOMMEND, WATCH, REPORT; recorded as unlabelled",
+    ]
+    shape = requests[0]["messages"][1]["content"]
+    assert '"participation_type":"BUY|HOLD|RECOMMEND|WATCH|REPORT"' in shape
+
+
+def test_llm_client_labelled_extraction_has_no_warnings():
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = _chat_completion_payload("新易盛")
+        content = json.loads(payload["choices"][0]["message"]["content"])
+        content["raw_intents"][0]["participation_type"] = "WATCH"
+        payload["choices"][0]["message"]["content"] = json.dumps(content)
+        return httpx.Response(200, json=payload)
+
+    client = LLMClient(_settings(), httpx.Client(transport=httpx.MockTransport(handler)))
+
+    extraction = client.extract_document("source", max_intents=0)
+
+    assert extraction.raw_intents[0].participation_type == "WATCH"
+    assert extraction.warnings == []

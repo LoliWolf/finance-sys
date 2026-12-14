@@ -440,6 +440,11 @@ type CandidateRuleConfig struct {
 	// Sources keeps symbols recommended through one of these sources: ths,
 	// eastmoney, xueqiu, openlist or manual.
 	Sources []string `json:"sources,omitempty"`
+	// Participation keeps symbols with a recommendation of one of these
+	// participation types over the consensus look-back: BUY, HOLD,
+	// RECOMMEND, WATCH or REPORT. Recommendations analysed before the label
+	// existed are unlabelled, so frozen_from must not predate it.
+	Participation []string `json:"participation,omitempty"`
 }
 
 type NtfyNotificationConfig struct {

@@ -7,7 +7,7 @@ import type { DocumentReport, DocumentReportBloggerGroup, DocumentReportRecommen
 import MetricCard from '../components/MetricCard.vue'
 import StatePanel from '../components/StatePanel.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { adjustmentNote, assetTypeLabel, formatDate, formatNumber, formatPercent, marketLabel, returnTone, sectorTypeLabel } from '../utils/format'
+import { adjustmentNote, assetTypeLabel, formatDate, formatNumber, formatPercent, marketLabel, participationLabel, returnTone, sectorTypeLabel } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -242,7 +242,7 @@ onBeforeUnmount(() => {
         <article v-for="item in report.recommendations" :key="item.recommendation_event_id" class="panel report-recommendation-card">
           <header class="report-recommendation-header">
             <div class="identity-cell"><span class="avatar">{{ item.blogger_name.slice(0, 1) }}</span><span><strong>{{ item.security_name || item.symbol }}</strong><small>{{ item.blogger_name }} · {{ item.institution || '独立研究者' }}</small></span></div>
-            <div class="report-recommendation-meta"><span>{{ formatDate(item.recommend_date) }}</span><span class="direction-pill" :class="item.direction.toLowerCase()">{{ item.direction === 'SHORT' ? '看空' : '看多' }}</span><span>{{ marketLabel(item.market) }} · {{ instrumentLabel(item) }}</span><span class="mono">{{ item.ts_code || item.symbol }}</span></div>
+            <div class="report-recommendation-meta"><span>{{ formatDate(item.recommend_date) }}</span><span class="direction-pill" :class="item.direction.toLowerCase()">{{ item.direction === 'SHORT' ? '看空' : '看多' }}</span><span v-if="participationLabel(item.participation_type)">{{ participationLabel(item.participation_type) }}</span><span>{{ marketLabel(item.market) }} · {{ instrumentLabel(item) }}</span><span class="mono">{{ item.ts_code || item.symbol }}</span></div>
             <button class="icon-button no-print" type="button" title="查看单条推荐价格路径" @click="router.push(`/recommendations/${item.recommendation_event_id}`)"><BookOpenText :size="16" /></button>
           </header>
 

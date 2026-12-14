@@ -35,13 +35,15 @@ func (e *Engine) Generate(intent domain.TrackablePlanIntent, cfg config.RulesCon
 		TradeDate:      tradeDate,
 		ReferencePrice: round(intent.ReferencePrice),
 		Confidence:     round(intent.Confidence),
-		Status:         domain.CandidatePlanStatusReady,
-		Thesis:         intent.Thesis,
-		Risks:          intent.Risks,
-		Evidence:       intent.Evidence,
-		PricingNote:    string(intent.ReferencePriceNote),
-		ConfigVersion:  configVersion,
-		RuleVersion:    cfg.Version,
+		// Carried for statistics only; no trading parameter depends on it.
+		ParticipationType: intent.ParticipationType,
+		Status:            domain.CandidatePlanStatusReady,
+		Thesis:            intent.Thesis,
+		Risks:             intent.Risks,
+		Evidence:          intent.Evidence,
+		PricingNote:       string(intent.ReferencePriceNote),
+		ConfigVersion:     configVersion,
+		RuleVersion:       cfg.Version,
 	}
 
 	if intent.ReferencePrice <= 0 {

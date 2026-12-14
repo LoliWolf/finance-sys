@@ -466,7 +466,9 @@
       // 规则阈值是用此前数据挑的，之后的信号才算新数据。改了条件就换 key 并把 frozen_from 改到修改之后，否则成绩混了两条规则。
       // base：被过滤的回放组，pool（同期全部新推荐）、consensus（多人共识）或 top_blogger（高胜率博主）。
       // 条件按推送当时已知的数据判断：max_pre_return_5d 买入前 5 日涨幅上限（比例）、max_volume_ratio 放量倍数上限
-      // （买入前一日成交额 ÷ 再之前 20 日均）、max_bloggers 近期推荐人数上限、first_mention_only 只要首次提及、sources 限定来源。
+      // （买入前一日成交额 ÷ 再之前 20 日均）、max_bloggers 近期推荐人数上限、first_mention_only 只要首次提及、sources 限定来源、
+      // participation 限定参与类型（BUY 本人买入、HOLD 继续持有、RECOMMEND 明确推荐、WATCH 观察或附条件、REPORT 研报及资讯清单；
+      // 参与类型上线前的推荐未标注、不会通过，frozen_from 不要早于上线日）。
       // window_days 是看结论的持有天数（1/3/5/10）；攒够 min_signal_days 个已出结果的信号日后，同日比基础组多赚且 95% 区间不含 0 才算领先。
       "window_days": 5,
       "min_signal_days": 10,

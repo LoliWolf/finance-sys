@@ -140,6 +140,7 @@ func responseToPlanIntents(document domain.Document, response *ResolveDocumentRe
 			Evidence:           item.Evidence,
 			Risks:              item.Risks,
 			Confidence:         item.Confidence,
+			ParticipationType:  item.ParticipationType,
 		})
 		resolvedIntentIDs[strings.TrimSpace(item.IntentID)] = struct{}{}
 	}
@@ -159,6 +160,7 @@ func responseToPlanIntents(document domain.Document, response *ResolveDocumentRe
 			Evidence:           item.Evidence,
 			Risks:              item.Risks,
 			Confidence:         item.Confidence,
+			ParticipationType:  item.ParticipationType,
 		})
 	}
 	if len(intents) == 0 {

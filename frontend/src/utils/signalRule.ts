@@ -1,5 +1,5 @@
 import type { SignalRule, SignalSourceKey } from '../api/types'
-import { formatPercent } from './format'
+import { formatPercent, participationLabel } from './format'
 
 export const signalSourceOptions: { key: SignalSourceKey; label: string }[] = [
   { key: 'ths', label: '同花顺' },
@@ -18,5 +18,6 @@ export function signalRuleText(rule: SignalRule | undefined, firstMentionDays: n
   if (rule.max_bloggers) parts.push(`近期推荐人数不超过 ${rule.max_bloggers} 位`)
   if (rule.first_mention_only) parts.push(`首次提及（此前 ${firstMentionDays} 天无人推荐）`)
   if (rule.sources?.length) parts.push(`来源为${rule.sources.map((key) => signalSourceOptions.find((option) => option.key === key)?.label || key).join('或')}`)
+  if (rule.participation?.length) parts.push(`参与类型为${rule.participation.map((key) => participationLabel(key) || key).join('或')}`)
   return parts.join('，')
 }

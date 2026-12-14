@@ -180,6 +180,13 @@ button { color: inherit; }
 .direction-pill { display: inline-flex; min-width: 42px; height: 25px; align-items: center; justify-content: center; border-radius: 999px; font-size: 10px; font-weight: 700; }
 .direction-pill.long { color: var(--positive); background: rgba(52,112,90,.1); }
 .direction-pill.short { color: var(--negative); background: rgba(181,77,67,.1); }
+/* Participation: how the author takes part; commitment fades from a filled buy to an outlined report. */
+.participation-chip { display: inline-flex; height: 21px; margin: 0 6px 0 5px; padding: 0 7px; align-items: center; border: 1px solid transparent; border-radius: 6px; font-size: 10px; font-weight: 700; letter-spacing: .04em; vertical-align: middle; }
+.participation-chip.buy { color: #fff; background: var(--terracotta); }
+.participation-chip.hold { color: var(--terracotta-deep); background: rgba(207,107,77,.14); }
+.participation-chip.recommend { color: var(--sage); background: rgba(102,120,102,.14); }
+.participation-chip.watch { color: var(--ink-soft); border-color: var(--line-strong); }
+.participation-chip.report { color: var(--ink-soft); border-color: var(--line); border-style: dashed; }
 .pager { padding: 17px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; border-top: 1px solid var(--line); }
 .pager-summary { display: grid; gap: 4px; }
 .pager-summary strong { color: var(--ink); font-size: 12px; font-weight: 700; }

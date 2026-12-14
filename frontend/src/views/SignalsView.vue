@@ -4,13 +4,13 @@ import { useRouter } from 'vue-router'
 import { ChartLine, Funnel, Radar, RefreshCw, Trophy, UsersRound } from 'lucide-vue-next'
 import { api, type Query } from '../api/client'
 import { loadPerformanceMeta, useBenchmarkChoice } from '../api/performanceMeta'
-import type { NotificationItem, PerformanceMeta, SignalBacktestResponse, SignalCandidate, SignalGroupReport, SignalRule, SignalSourceKey, SignalToday, SignalTodayEntry, SignalWindowStats } from '../api/types'
+import type { LabelledParticipationType, NotificationItem, PerformanceMeta, SignalBacktestResponse, SignalCandidate, SignalGroupReport, SignalRule, SignalSourceKey, SignalToday, SignalTodayEntry, SignalWindowStats } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
 import PageHeader from '../components/PageHeader.vue'
 import SignalCandidatePanel from '../components/SignalCandidatePanel.vue'
 import SignalFeaturePanel from '../components/SignalFeaturePanel.vue'
 import StatePanel from '../components/StatePanel.vue'
-import { formatNumber, formatPercent, returnTone } from '../utils/format'
+import { formatNumber, formatPercent, participationOptions, returnTone } from '../utils/format'
 import { signalRuleText, signalSourceOptions } from '../utils/signalRule'
 
 const router = useRouter()
@@ -40,6 +40,7 @@ const ruleVolume = ref<number | null>(null)
 const ruleMaxBloggers = ref<number | ''>('')
 const ruleFirstMention = ref(false)
 const ruleSources = ref<SignalSourceKey[]>([])
+const ruleParticipation = ref<LabelledParticipationType[]>([])
 const backtest = ref<SignalBacktestResponse | null>(null)
 const backtestError = ref('')
 const backtestLoading = ref(false)
@@ -68,7 +69,7 @@ async function loadBacktest() {
     date_from: dateFrom.value, date_to: dateTo.value, hold_days: holdDays.value, benchmark: benchmark.value,
     top_n: topN.value || '', ranking_lookback_days: rankingLookback.value || '', min_bloggers: minBloggers.value,
     rule_max_pre_return_5d: rulePreReturn.value ?? '', rule_max_volume_ratio: ruleVolume.value ?? '', rule_max_bloggers: ruleMaxBloggers.value || '',
-    rule_first_mention: ruleFirstMention.value || '', rule_sources: ruleSources.value.join(','),
+    rule_first_mention: ruleFirstMention.value || '', rule_sources: ruleSources.value.join(','), rule_participation: ruleParticipation.value.join(','),
   }
   try {
     const response = await api.signalBacktest(query)
@@ -85,7 +86,7 @@ async function loadBacktest() {
   }
 }
 
-const ruleActive = computed(() => rulePreReturn.value !== null || ruleVolume.value !== null || Boolean(ruleMaxBloggers.value) || ruleFirstMention.value || ruleSources.value.length > 0)
+const ruleActive = computed(() => rulePreReturn.value !== null || ruleVolume.value !== null || Boolean(ruleMaxBloggers.value) || ruleFirstMention.value || ruleSources.value.length > 0 || ruleParticipation.value.length > 0)
 
 function clearRule() {
   rulePreReturn.value = null
@@ -93,10 +94,15 @@ function clearRule() {
   ruleMaxBloggers.value = ''
   ruleFirstMention.value = false
   ruleSources.value = []
+  ruleParticipation.value = []
 }
 
 function toggleSource(key: SignalSourceKey) {
   ruleSources.value = ruleSources.value.includes(key) ? ruleSources.value.filter((item) => item !== key) : [...ruleSources.value, key]
+}
+
+function toggleParticipation(key: LabelledParticipationType) {
+  ruleParticipation.value = ruleParticipation.value.includes(key) ? ruleParticipation.value.filter((item) => item !== key) : [...ruleParticipation.value, key]
 }
 
 async function showSummary() {
@@ -112,6 +118,7 @@ async function applyRule(rule: SignalRule) {
   if (rule.max_bloggers !== undefined) ruleMaxBloggers.value = rule.max_bloggers
   if (rule.first_mention_only) ruleFirstMention.value = true
   if (rule.sources) ruleSources.value = [...rule.sources]
+  if (rule.participation) ruleParticipation.value = [...rule.participation]
   await showSummary()
 }
 
@@ -130,6 +137,7 @@ function applyRuleFields(rule: SignalRule) {
   ruleMaxBloggers.value = rule.max_bloggers || ''
   ruleFirstMention.value = Boolean(rule.first_mention_only)
   ruleSources.value = [...(rule.sources || [])]
+  ruleParticipation.value = [...(rule.participation || [])]
 }
 
 
@@ -305,6 +313,10 @@ const equityOption = computed(() => {
       <div class="field">
         <label>来源（任一）</label>
         <div class="segmented"><button v-for="option in sourceOptions" :key="option.key" type="button" :class="{ active: ruleSources.includes(option.key) }" @click="toggleSource(option.key)">{{ option.label }}</button></div>
+      </div>
+      <div class="field" title="抽取模型标注的作者参与方式；字段上线前的推荐未标注，设了这个条件就不会通过">
+        <label>参与类型（任一）</label>
+        <div class="segmented" data-testid="rule-participation"><button v-for="option in participationOptions" :key="option.key" type="button" :class="{ active: ruleParticipation.includes(option.key) }" @click="toggleParticipation(option.key)">{{ option.label }}</button></div>
       </div>
       <button v-if="ruleActive" class="button" type="button" data-testid="clear-rule" @click="clearRule(); loadBacktest()">清除规则</button>
     </section>

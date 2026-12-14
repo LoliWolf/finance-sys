@@ -4,7 +4,7 @@ import { FlaskConical } from 'lucide-vue-next'
 import { api } from '../api/client'
 import type { SignalFeature, SignalFeatureAssetType, SignalFeatureBucket, SignalFeatureReport, SignalRule, SignalSourceKey } from '../api/types'
 import StatePanel from './StatePanel.vue'
-import { formatInterval, formatPercent, returnTone } from '../utils/format'
+import { formatInterval, formatPercent, participationOptions, returnTone } from '../utils/format'
 
 const emit = defineEmits<{ applyRule: [rule: SignalRule] }>()
 
@@ -92,6 +92,10 @@ function seedFor(feature: SignalFeature, bucket: SignalFeatureBucket): { label: 
     case 'source': {
       const key = sourceKeys.find((item) => item === bucket.key)
       return key ? { label: `只要${bucket.label}`, rule: { sources: [key] } } : null
+    }
+    case 'participation': {
+      const key = participationOptions.find((option) => option.key === bucket.key)?.key
+      return key ? { label: `只要${bucket.label}`, rule: { participation: [key] } } : null
     }
   }
   return null

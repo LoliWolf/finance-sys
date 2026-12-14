@@ -142,6 +142,7 @@ type DocumentReportRecommendation struct {
 	ReferencePrice        float64                      `json:"reference_price"`
 	Confidence            float64                      `json:"confidence"`
 	RecommendationStatus  string                       `json:"recommendation_status"`
+	ParticipationType     string                       `json:"participation_type"`
 	Thesis                string                       `json:"thesis"`
 	Evidence              []Evidence                   `json:"evidence"`
 	Windows               []DocumentReportWindowMetric `json:"windows"`
@@ -380,6 +381,7 @@ type RecommendationPerformanceItem struct {
 	SectorType              string     `json:"sector_type"`
 	Direction               string     `json:"direction"`
 	RecommendDate           time.Time  `json:"recommend_date"`
+	ParticipationType       string     `json:"participation_type"`
 	Thesis                  string     `json:"thesis"`
 	WindowDays              int        `json:"window_days"`
 	Status                  string     `json:"status"`
@@ -426,6 +428,7 @@ type RecommendationLedgerItem struct {
 	SectorType            string                       `json:"sector_type"`
 	Direction             string                       `json:"direction"`
 	RecommendDate         time.Time                    `json:"recommend_date"`
+	ParticipationType     string                       `json:"participation_type"`
 	Thesis                string                       `json:"thesis"`
 	Windows               []RecommendationWindowReturn `gorm:"-" json:"windows"`
 }
@@ -460,6 +463,7 @@ type RecommendationContext struct {
 	ReferencePrice        float64    `json:"reference_price"`
 	Confidence            float64    `json:"confidence"`
 	RecommendationStatus  string     `json:"recommendation_status"`
+	ParticipationType     string     `json:"participation_type"`
 	Thesis                string     `json:"thesis"`
 	Evidence              []Evidence `gorm:"-" json:"evidence"`
 }

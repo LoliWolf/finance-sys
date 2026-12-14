@@ -7,6 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 REQUEST_SCHEMA_VERSION = "agent.resolve_document.request.v1"
 RESPONSE_SCHEMA_VERSION = "agent.resolve_document.response.v1"
 
+# How the author takes part in a target, strongest commitment first; the skill
+# defines each. An intent without a recognised label carries "".
+PARTICIPATION_TYPES = ("BUY", "HOLD", "RECOMMEND", "WATCH", "REPORT")
+ParticipationType = Literal["", "BUY", "HOLD", "RECOMMEND", "WATCH", "REPORT"]
+
 
 class StrictBaseModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -79,6 +84,7 @@ class AgentRawIntent(StrictBaseModel):
     evidence: List[EvidenceSpan] = Field(min_length=1)
     risks: List[str] = Field(default_factory=list)
     confidence: float = Field(gt=0, le=1)
+    participation_type: ParticipationType = ""
 
     @field_validator("raw_symbol", "thesis")
     @classmethod

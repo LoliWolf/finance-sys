@@ -39,8 +39,9 @@ func (s *Server) handleSignalsToday(w http.ResponseWriter, r *http.Request) {
 // benchmark, the replay overrides top_n, ranking_lookback_days and
 // min_bloggers (omitted values keep the configured rules), and a candidate
 // rule: rule_max_pre_return_5d and rule_max_volume_ratio (ratios),
-// rule_max_bloggers, rule_first_mention (true/1) and rule_sources (comma
-// separated source keys).
+// rule_max_bloggers, rule_first_mention (true/1), rule_sources (comma
+// separated source keys) and rule_participation (comma separated
+// participation types).
 func (s *Server) handleSignalBacktest(w http.ResponseWriter, r *http.Request) {
 	if s.signals == nil {
 		writeError(w, http.StatusNotImplemented, errors.New("signals are not available"))
@@ -83,6 +84,11 @@ func (s *Server) handleSignalBacktest(w http.ResponseWriter, r *http.Request) {
 	for _, source := range strings.Split(values.Get("rule_sources"), ",") {
 		if source = strings.ToLower(strings.TrimSpace(source)); source != "" {
 			request.Rule.Sources = append(request.Rule.Sources, source)
+		}
+	}
+	for _, participation := range strings.Split(values.Get("rule_participation"), ",") {
+		if participation = strings.ToUpper(strings.TrimSpace(participation)); participation != "" {
+			request.Rule.Participation = append(request.Rule.Participation, participation)
 		}
 	}
 	response, err := s.signals.Backtest(r.Context(), request)

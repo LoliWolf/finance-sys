@@ -259,6 +259,7 @@ func toTrackablePlanIntent(intent domain.PlanIntent, candidate domain.Instrument
 		Evidence:           intent.Evidence,
 		Risks:              intent.Risks,
 		Confidence:         intent.Confidence,
+		ParticipationType:  intent.ParticipationType,
 	}
 }
 

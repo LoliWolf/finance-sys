@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"finance-sys/internal/agentclient"
+	"finance-sys/internal/domain"
 
 	"github.com/stretchr/testify/require"
 )
@@ -38,4 +39,22 @@ func TestValidateResponseRejectsInvalidSkillHash(t *testing.T) {
 	}
 
 	require.ErrorContains(t, agentclient.ValidateResponse(response, agentclient.ResponseSchemaVersion), "agent debug.skill_hash")
+}
+
+func TestValidateResponseChecksParticipationType(t *testing.T) {
+	labelled := testRawIntent("新易盛")
+	labelled.ParticipationType = domain.ParticipationTypeHold
+	unlabelled := testRawIntent("中际旭创")
+	response := &agentclient.ResolveDocumentResponse{
+		SchemaVersion: agentclient.ResponseSchemaVersion,
+		AgentVersion:  "test-agent",
+		Status:        agentclient.AgentStatusResolved,
+		RawIntents:    []agentclient.AgentRawIntent{labelled, unlabelled},
+	}
+	require.NoError(t, agentclient.ValidateResponse(response, agentclient.ResponseSchemaVersion))
+
+	candidate := testCandidatePlanInput("新易盛", "300502.SZ", "300502", "新易盛")
+	candidate.ParticipationType = "hold"
+	response.CandidatePlanInput = []agentclient.AgentCandidatePlanInput{candidate}
+	require.ErrorContains(t, agentclient.ValidateResponse(response, agentclient.ResponseSchemaVersion), "candidate_plan_inputs[0]: participation_type \"hold\"")
 }

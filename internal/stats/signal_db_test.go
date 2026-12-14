@@ -145,6 +145,8 @@ func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
 		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_events(id,blogger_id,source_document_id,symbol,asset_type,market,direction,recommend_date,thesis,status,reference_price,confidence,dedupe_key,created_at) VALUES(?,?,?,?,'A_SHARE','SH','LONG',?,?,'ACTIVE',10,0.8,?,?)`,
 			event.id, event.blogger, event.id, event.symbol, day(event.date), event.thesis, "k"+string(rune('0'+event.id)), day(event.date)).Error)
 	}
+	// Event 5 predates the label and stays unlabelled.
+	require.NoError(t, s.db.Exec(`UPDATE recommendation_events SET participation_type = CASE id WHEN 1 THEN 'BUY' WHEN 2 THEN 'WATCH' WHEN 3 THEN 'REPORT' ELSE '' END`).Error)
 	for _, metric := range []struct {
 		id                  int
 		symbol, date, entry string
@@ -188,6 +190,10 @@ func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
 	require.Equal(t, 1, buckets["stance"]["实盘买入/加仓"].SignalCount)
 	require.Equal(t, 1, buckets["stance"]["关注/观察"].SignalCount)
 	require.Equal(t, 2, buckets["stance"]["其他看多"].SignalCount)
+	for label, count := range map[string]int{"本人买入": 1, "观察/附条件": 1, "研报/资讯清单": 1, "未标注": 1} {
+		require.Equal(t, count, buckets["participation"][label].SignalCount, label)
+	}
+	require.NotContains(t, buckets["participation"], "继续持有", "empty buckets are left out")
 	require.Equal(t, 1, buckets["volume_ratio"]["3 倍以上"].SignalCount, "the last bar before the entry traded 3x")
 	require.Equal(t, 2, buckets["volume_ratio"]["数据不足"].SignalCount)
 	require.Equal(t, 3, buckets["blogger_record"]["无记录"].SignalCount)
@@ -222,6 +228,7 @@ func TestFilterSignalPositionsJudgesWhatExisted(t *testing.T) {
 		require.NoError(t, s.db.Exec(`INSERT INTO recommendation_events(id,blogger_id,source_document_id,symbol,asset_type,market,direction,recommend_date,thesis,status,reference_price,confidence,dedupe_key,created_at) VALUES(?,?,?,?,'A_SHARE','SH','LONG',?,'观点','ACTIVE',10,0.8,?,?)`,
 			event.id, event.blogger, event.sourceDocument, event.symbol, day(event.date), "k"+string(rune('0'+event.id)), event.createdAt).Error)
 	}
+	require.NoError(t, s.db.Exec(`UPDATE recommendation_events SET participation_type = CASE id WHEN 1 THEN 'WATCH' WHEN 3 THEN 'BUY' ELSE '' END`).Error)
 	// 600001 traded 3x its usual turnover on 12-01 and a third of it on 12-02.
 	insertTurnoverRun(t, s, 1000, "600001.SH", "2026-12-01", 22, 300)
 	require.NoError(t, s.db.Exec(`INSERT INTO stock_daily_quotes(id,ts_code,source,trade_date,open_price,close_price,high_price,low_price,volume,pct_chg,pre_close_price,amount) VALUES(2000,'600001.SH','TUSHARE',?,13,13,13,13,0,0,13,33)`, day("2026-12-02")).Error)
@@ -247,6 +254,9 @@ func TestFilterSignalPositionsJudgesWhatExisted(t *testing.T) {
 	}
 	require.Equal(t, []string{"12-02 600001.SH", "12-02 600002.SH"}, keep(SignalRule{MaxBloggers: 2}), "the third blogger came after the 12-02 push")
 	require.Equal(t, []string{"12-03 600001.SH"}, keep(SignalRule{Sources: []string{"xueqiu"}}))
+	require.Equal(t, []string{"12-03 600001.SH"}, keep(SignalRule{Participation: []string{"BUY"}}), "the buy was analysed after the 12-02 push")
+	require.Equal(t, []string{"12-02 600001.SH", "12-03 600001.SH"}, keep(SignalRule{Participation: []string{"WATCH", "HOLD"}}))
+	require.Empty(t, keep(SignalRule{Participation: []string{"BUY"}, Sources: []string{"ths"}}), "both conditions must hold")
 	require.Equal(t, []string{"12-02 600001.SH", "12-03 600001.SH"}, keep(SignalRule{FirstMentionOnly: true}), "600002 was recommended on 11-10")
 	capVolume := 2.0
 	require.Equal(t, []string{"12-03 600001.SH"}, keep(SignalRule{MaxVolumeRatio: &capVolume}), "bought on 12-02 after the 3x day; 600002 has no bars")

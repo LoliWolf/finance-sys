@@ -25,6 +25,8 @@ const featureReport = {
     { key: 'volume_ratio', label: '放量倍数', description: '买入前最后一个交易日的成交额 ÷ 再之前 20 个交易日的平均成交额', multi: false,
       buckets: [bucket('b0', '低于 0.8 倍', 0.011, { upper: 0.8 }), bucket('b1', '0.8~1.2 倍', -0.001, { lower: 0.8, upper: 1.2 }), bucket('unknown', '数据不足', null)] },
     { key: 'source', label: '来源', description: '推荐来自哪个订阅台', multi: true, buckets: [bucket('xueqiu', '雪球', -0.007)] },
+    { key: 'participation', label: '参与类型', description: '抽取模型按作者的参与方式标注', multi: true,
+      buckets: [bucket('BUY', '本人买入', 0.004), bucket('unlabelled', '未标注', 0)] },
   ],
 }
 
@@ -124,7 +126,23 @@ describe('signal lab', () => {
 
     await wrapper.get('[data-testid="clear-rule"]').trigger('click')
     await flushPromises()
-    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ rule_max_volume_ratio: '', rule_first_mention: '', rule_sources: '' }))
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ rule_max_volume_ratio: '', rule_first_mention: '', rule_sources: '', rule_participation: '' }))
+  })
+
+  it('filters the replay by participation type', async () => {
+    const wrapper = render()
+    await flushPromises()
+    const participation = wrapper.get('[data-testid="rule-participation"]')
+    await participation.findAll('button').find((button) => button.text() === '买入')?.trigger('click')
+    await participation.findAll('button').find((button) => button.text() === '持有')?.trigger('click')
+    mocks.signalBacktest.mockResolvedValueOnce({
+      ...(await mocks.signalBacktest.mock.results[0].value),
+      params: { ...(await mocks.signalBacktest.mock.results[0].value).params, first_mention_days: 30, rule: { participation: ['BUY', 'HOLD'] } },
+    })
+    await wrapper.get('[data-testid="run-backtest"]').trigger('click')
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ rule_participation: 'BUY,HOLD', rule_sources: '' }))
+    expect(wrapper.text()).toContain('候选规则：参与类型为买入或持有')
   })
 
   it('buckets the signals by feature and seeds the rule from a bucket', async () => {
@@ -143,6 +161,12 @@ describe('signal lab', () => {
     await volume.findAll('.rule-seed').find((button) => button.text() === '放量低于 0.8 倍')?.trigger('click')
     await flushPromises()
     expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ rule_max_volume_ratio: 0.8 }))
+
+    const participation = panel.get('[data-testid="feature-participation"]')
+    expect(participation.findAll('.rule-seed').map((button) => button.text())).toEqual(['只要本人买入'])
+    await participation.get('.rule-seed').trigger('click')
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ rule_max_volume_ratio: 0.8, rule_participation: 'BUY' }))
 
     await panel.findAll('.segmented button').find((button) => button.text() === '港股')?.trigger('click')
     await flushPromises()

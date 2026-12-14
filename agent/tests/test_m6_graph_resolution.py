@@ -1,10 +1,13 @@
 from app.graph import resolve_document
+from app.llm_client import DocumentExtraction
 from app.schemas import (
     REQUEST_SCHEMA_VERSION,
     AgentDocument,
     AgentDocumentChunk,
     AgentLimits,
+    AgentRawIntent,
     AgentResolveDocumentRequest,
+    EvidenceSpan,
 )
 from app.tools.local_security import SecurityMatch
 from app.tools.tushare_tool import TushareSecurityCandidate
@@ -117,6 +120,42 @@ def test_m6_graph_rejects_unverified_tushare_candidate(monkeypatch):
 
     assert response.candidate_plan_inputs == []
     assert any("was not verified locally" in warning for warning in response.warnings)
+
+
+def test_m6_graph_keeps_participation_type_and_extraction_warnings(monkeypatch):
+    class FakeLLMClient:
+        def enabled(self):
+            return True
+
+        def extract_document(self, text, max_intents, skill):
+            intent = AgentRawIntent(
+                intent_id="intent-1",
+                raw_symbol="300502.SZ",
+                direction="LONG",
+                reference_price=0,
+                reference_price_note="price_missing_in_text",
+                thesis="作者今天加仓",
+                evidence=[EvidenceSpan(chunk_index=0, text=text)],
+                confidence=0.8,
+                participation_type="BUY",
+            )
+            return DocumentExtraction(author="", raw_intents=[intent], warnings=["participation slip"])
+
+    class FakeSecurityClient:
+        def enabled(self):
+            return True
+
+        def lookup(self, raw_symbol):
+            return [SecurityMatch(ts_code="300502.SZ", symbol="300502", name="Sample", asset_type="STOCK", market="SZ", match_source="direct")]
+
+    monkeypatch.setattr("app.graph.LLMClient", FakeLLMClient)
+    monkeypatch.setattr("app.graph.SecurityClient", FakeSecurityClient)
+
+    response = resolve_document(_request("M6 加仓 300502.SZ"))
+
+    assert response.raw_intents[0].participation_type == "BUY"
+    assert response.candidate_plan_inputs[0].participation_type == "BUY"
+    assert "participation slip" in response.warnings
 
 
 def _request(text: str) -> AgentResolveDocumentRequest:

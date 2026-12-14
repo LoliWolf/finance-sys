@@ -1,13 +1,17 @@
+from typing import get_args
+
 import pytest
 from pydantic import ValidationError
 
 from app.schemas import (
+    PARTICIPATION_TYPES,
     AgentCandidatePlanInput,
     AgentRawIntent,
     AgentResolveDocumentResponse,
     AgentSecurity,
     AgentStatus,
     EvidenceSpan,
+    ParticipationType,
 )
 
 
@@ -19,6 +23,28 @@ def test_raw_intent_rejects_invalid_direction():
 def test_raw_intent_rejects_invalid_confidence():
     with pytest.raises(ValidationError):
         _raw_intent(confidence=1.5)
+
+
+def test_raw_intent_participation_type_defaults_to_unlabelled_and_rejects_unknown():
+    assert _raw_intent().participation_type == ""
+    assert _raw_intent(participation_type="HOLD").participation_type == "HOLD"
+    with pytest.raises(ValidationError):
+        _raw_intent(participation_type="hold")
+    with pytest.raises(ValidationError):
+        _raw_intent(participation_type="LONG")
+
+
+def test_participation_types_match_the_schema_literal():
+    assert set(get_args(ParticipationType)) == {"", *PARTICIPATION_TYPES}
+
+
+def test_candidate_input_carries_participation_type():
+    item = AgentCandidatePlanInput(
+        **_raw_intent(participation_type="BUY").model_dump(),
+        security=AgentSecurity(ts_code="300502.SZ", symbol="300502", name="新易盛", asset_type="STOCK", market="SZ"),
+    )
+
+    assert item.participation_type == "BUY"
 
 
 def test_candidate_input_rejects_invalid_ts_code():

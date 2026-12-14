@@ -529,7 +529,7 @@ func (s *SignalService) Candidates(ctx context.Context, request SignalCandidateR
 
 func candidateSignalRule(rule config.CandidateRuleConfig) stats.SignalRule {
 	return stats.SignalRule{MaxPreReturn5D: rule.MaxPreReturn5D, MaxVolumeRatio: rule.MaxVolumeRatio, MaxBloggers: rule.MaxBloggers,
-		FirstMentionOnly: rule.FirstMentionOnly, Sources: append([]string(nil), rule.Sources...)}
+		FirstMentionOnly: rule.FirstMentionOnly, Sources: append([]string(nil), rule.Sources...), Participation: append([]string(nil), rule.Participation...)}
 }
 
 // actualPositions reads the delivery ledger: each kind's distinct symbols of

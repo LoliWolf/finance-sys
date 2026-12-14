@@ -47,15 +47,16 @@ func (*RecommendationEventDML) UpsertByDedupeKey(ctx context.Context, db *gorm.D
 	return db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "dedupe_key"}},
 		DoUpdates: clause.Assignments(map[string]any{
-			"plan_id":         gorm.Expr("IF(" + sameSourceDocument + ", VALUES(plan_id), plan_id)"),
-			"parse_run_id":    gorm.Expr("IF(" + sameSourceDocument + ", VALUES(parse_run_id), parse_run_id)"),
-			"reference_price": gorm.Expr("IF(" + sameSourceDocument + ", VALUES(reference_price), reference_price)"),
-			"confidence":      gorm.Expr("IF(" + sameSourceDocument + ", VALUES(confidence), confidence)"),
-			"status":          gorm.Expr("IF(" + sameSourceDocument + ", VALUES(status), status)"),
-			"thesis":          gorm.Expr("IF(" + sameSourceDocument + ", VALUES(thesis), thesis)"),
-			"config_version":  gorm.Expr("IF(" + sameSourceDocument + ", VALUES(config_version), config_version)"),
-			"rule_version":    gorm.Expr("IF(" + sameSourceDocument + ", VALUES(rule_version), rule_version)"),
-			"updated_at":      gorm.Expr("CURRENT_TIMESTAMP"),
+			"plan_id":            gorm.Expr("IF(" + sameSourceDocument + ", VALUES(plan_id), plan_id)"),
+			"parse_run_id":       gorm.Expr("IF(" + sameSourceDocument + ", VALUES(parse_run_id), parse_run_id)"),
+			"reference_price":    gorm.Expr("IF(" + sameSourceDocument + ", VALUES(reference_price), reference_price)"),
+			"confidence":         gorm.Expr("IF(" + sameSourceDocument + ", VALUES(confidence), confidence)"),
+			"participation_type": gorm.Expr("IF(" + sameSourceDocument + ", VALUES(participation_type), participation_type)"),
+			"status":             gorm.Expr("IF(" + sameSourceDocument + ", VALUES(status), status)"),
+			"thesis":             gorm.Expr("IF(" + sameSourceDocument + ", VALUES(thesis), thesis)"),
+			"config_version":     gorm.Expr("IF(" + sameSourceDocument + ", VALUES(config_version), config_version)"),
+			"rule_version":       gorm.Expr("IF(" + sameSourceDocument + ", VALUES(rule_version), rule_version)"),
+			"updated_at":         gorm.Expr("CURRENT_TIMESTAMP"),
 		}),
 	}).Create(model).Error
 }

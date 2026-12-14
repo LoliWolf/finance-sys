@@ -27,7 +27,7 @@ func pageReportFixture(t *testing.T, count int) *Service {
 	for _, ddl := range []string{
 		`CREATE TABLE bloggers(id INTEGER PRIMARY KEY,name TEXT,normalized_name TEXT,institution TEXT)`,
 		`CREATE TABLE documents(id INTEGER PRIMARY KEY,title TEXT,file_name TEXT,author TEXT,institution TEXT,status TEXT,config_version INTEGER,created_at DATETIME,updated_at DATETIME,raw_content TEXT)`,
-		`CREATE TABLE recommendation_events(id INTEGER PRIMARY KEY,blogger_id INTEGER,source_document_id INTEGER,symbol TEXT,asset_type TEXT,market TEXT,direction TEXT,recommend_date DATE,thesis TEXT,status TEXT,reference_price REAL,confidence REAL)`,
+		`CREATE TABLE recommendation_events(id INTEGER PRIMARY KEY,blogger_id INTEGER,source_document_id INTEGER,symbol TEXT,asset_type TEXT,market TEXT,direction TEXT,recommend_date DATE,thesis TEXT,status TEXT,reference_price REAL,confidence REAL,participation_type TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE security_master(ts_code TEXT PRIMARY KEY,name TEXT,sector_type TEXT)`,
 		`CREATE TABLE recommendation_event_window_metrics(id INTEGER PRIMARY KEY,recommendation_event_id INTEGER,blogger_id INTEGER,security_master_id INTEGER,ts_code TEXT,symbol TEXT,security_name TEXT,asset_type TEXT,market TEXT,industry TEXT,sector_type TEXT,direction TEXT,recommend_date DATE,window_days INTEGER,status TEXT,reason_code TEXT,reason_message TEXT,quote_source TEXT,calc_version TEXT,entry_date DATE,entry_price REAL,exit_date DATE,exit_close_price REAL,adjustment_factor REAL,raw_return_ratio REAL,direction_return_ratio REAL,max_favorable_return_ratio REAL,max_adverse_return_ratio REAL,max_drawdown_ratio REAL,win_flag INTEGER,benchmark_ts_code TEXT,benchmark_return_ratio REAL,excess_return_ratio REAL)`,
 		`CREATE TABLE stock_daily_quotes(id INTEGER PRIMARY KEY,ts_code TEXT,source TEXT,trade_date DATE,open_price REAL,close_price REAL,high_price REAL,low_price REAL,volume REAL,pct_chg REAL,pre_close_price REAL)`,
@@ -47,7 +47,7 @@ func pageReportFixture(t *testing.T, count int) *Service {
 			}{
 				{`INSERT INTO bloggers VALUES(?,?,?,'机构')`, []any{i, fmt.Sprintf("博主%d", i), fmt.Sprintf("博主%d", i)}},
 				{`INSERT INTO documents VALUES(?,?,'research.pdf','研究员','机构','PLANNED',1,?,?,'SECRET_RAW_CONTENT')`, []any{i, fmt.Sprintf("研报%d", i), date, date}},
-				{`INSERT INTO recommendation_events VALUES(?,?,0,?,'A_SHARE','SH','LONG',?,'完整观点','ACTIVE',10,0.8)`, []any{i, i, symbol, date}},
+				{`INSERT INTO recommendation_events VALUES(?,?,0,?,'A_SHARE','SH','LONG',?,'完整观点','ACTIVE',10,0.8,'')`, []any{i, i, symbol, date}},
 				{`INSERT INTO security_master VALUES(?,?,'')`, []any{symbol, fmt.Sprintf("证券%d", i)}},
 				{`INSERT INTO recommendation_event_window_metrics(id,recommendation_event_id,blogger_id,security_master_id,ts_code,symbol,security_name,asset_type,market,industry,sector_type,direction,recommend_date,window_days,status,reason_code,reason_message,quote_source,calc_version,raw_return_ratio,direction_return_ratio,win_flag) VALUES(?,?,?,?,?,?,?,'A_SHARE','SH','行业','','LONG',?,30,'READY','','','TUSHARE','v3',0.1,0.1,1)`, []any{i, i, i, i, symbol, symbol, fmt.Sprintf("证券%d", i), date}},
 				{`INSERT INTO recommendation_evaluation_runs VALUES(?,'MANUAL','SUCCEEDED',1,1,4,0,0,0,?,'SECRET_REQUEST_PARAMS')`, []any{i, date}},

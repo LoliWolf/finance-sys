@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { RecommendationExportReport, RecommendationWindowReturn } from '../api/types'
 import MetricCard from './MetricCard.vue'
-import { assetTypeLabel, marketLabel, formatDate, formatNumber, formatPercent, returnTone } from '../utils/format'
+import { assetTypeLabel, marketLabel, formatDate, formatNumber, formatPercent, participationLabel, returnTone } from '../utils/format'
 
 const props = defineProps<{ report: RecommendationExportReport }>()
 const stateLabels: Record<string, string> = { READY: '已有结果', PENDING: '尚未到期', INCOMPLETE: '行情不全', NO_SECURITY: '未识别', UNSUPPORTED: '暂不支持', FAILED: '评估失败', NOT_EVALUATED: '尚未评估', OUTDATED: '版本过期' }
@@ -67,7 +67,7 @@ function stateLabel(metric: RecommendationWindowReturn) {
       <table class="data-table report-export-table">
         <colgroup><col style="width: 10%"/><col style="width: 15%"/><col style="width: 14%"/><col style="width: 6%"/><col v-for="window in report.windows" :key="window" :style="{ width: `${26 / report.windows.length}%` }"/><col style="width: 29%"/></colgroup>
         <thead><tr><th>推荐日</th><th>博主 / 机构</th><th>标的</th><th>方向</th><th v-for="window in report.windows" :key="window">{{ window }} 交易日</th><th>观点摘要</th></tr></thead>
-        <tbody><tr v-for="item in report.items" :key="item.recommendation_event_id"><td>{{ formatDate(item.recommend_date) }}<br/><small>#{{ item.recommendation_event_id }}</small></td><td>{{ item.blogger_name }}<br/><small>{{ item.institution || '独立研究者' }}</small></td><td>{{ item.security_name || item.symbol }}<br/><small>{{ item.ts_code || item.symbol }}<br/>{{ assetTypeLabel(item.asset_type) }} · {{ marketLabel(item.market) }}</small></td><td>{{ item.direction === 'SHORT' ? '看空' : '看多' }}</td><td v-for="metric in item.windows" :key="metric.window_days"><span :class="returnTone(visibleReturn(metric))">{{ formatPercent(visibleReturn(metric)) }}</span><br/><small v-if="metric.status !== 'READY'">{{ stateLabel(metric) }}</small></td><td class="report-export-thesis">{{ item.thesis || '未记录观点摘要' }}</td></tr></tbody>
+        <tbody><tr v-for="item in report.items" :key="item.recommendation_event_id"><td>{{ formatDate(item.recommend_date) }}<br/><small>#{{ item.recommendation_event_id }}</small></td><td>{{ item.blogger_name }}<br/><small>{{ item.institution || '独立研究者' }}</small></td><td>{{ item.security_name || item.symbol }}<br/><small>{{ item.ts_code || item.symbol }}<br/>{{ assetTypeLabel(item.asset_type) }} · {{ marketLabel(item.market) }}</small></td><td>{{ item.direction === 'SHORT' ? '看空' : '看多' }}<template v-if="participationLabel(item.participation_type)"><br/><small>{{ participationLabel(item.participation_type) }}</small></template></td><td v-for="metric in item.windows" :key="metric.window_days"><span :class="returnTone(visibleReturn(metric))">{{ formatPercent(visibleReturn(metric)) }}</span><br/><small v-if="metric.status !== 'READY'">{{ stateLabel(metric) }}</small></td><td class="report-export-thesis">{{ item.thesis || '未记录观点摘要' }}</td></tr></tbody>
       </table>
     </article>
 

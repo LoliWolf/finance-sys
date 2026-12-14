@@ -1,7 +1,7 @@
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 import httpx
@@ -9,7 +9,7 @@ import httpx
 from app.config import AgentSettings, get_settings
 from app.http_client import HTTPTransportError, StdlibHTTPClient, redact_secrets
 from app.request_budget import RequestCancelled, current_budget, remaining_timeout
-from app.schemas import AgentRawIntent
+from app.schemas import PARTICIPATION_TYPES, AgentRawIntent
 from app.skills import SkillSpec, load_instrument_resolution_skill, render_skill_prompt_block
 
 
@@ -22,6 +22,8 @@ PROTECTED_EXTRA_HEADER_NAMES = {"authorization", "content-type"}
 class DocumentExtraction:
     author: str
     raw_intents: List[AgentRawIntent]
+    # Contract slips the extraction tolerated, such as a missing participation_type.
+    warnings: List[str] = field(default_factory=list)
 
 
 class LLMClient:
@@ -89,7 +91,7 @@ class LLMClient:
                     "content": (
                         "Return this shape: "
                         '{"author":"张豪杰","raw_intents":[{"intent_id":"intent-1","raw_symbol":"新易盛",'
-                        '"direction":"LONG","reference_price":0,'
+                        '"direction":"LONG","participation_type":"BUY|HOLD|RECOMMEND|WATCH|REPORT","reference_price":0,'
                         '"reference_price_note":"price_missing_in_text","thesis":"...",'
                         '"evidence":[{"chunk_index":0,"text":"..."}],"risks":[],"confidence":0.8}]}\n\n'
                         f"Source text:\n{text}"
@@ -238,12 +240,12 @@ def _parse_chat_completion(payload: Dict[str, Any], max_intents: int) -> Documen
     author = data.get("author", "")
     if not isinstance(author, str):
         raise RuntimeError("llm response author must be a string")
+    items = [_normalize_raw_intent_item(item) for item in raw_items]
+    warnings = _normalize_participation_types(items)
     return DocumentExtraction(
         author=_normalize_first_author(author),
-        raw_intents=[
-            AgentRawIntent(**_normalize_raw_intent_item(item))
-            for item in raw_items
-        ],
+        raw_intents=[AgentRawIntent(**item) for item in items],
+        warnings=warnings,
     )
 
 
@@ -271,6 +273,40 @@ def _normalize_raw_intent_item(item: Any) -> Any:
     if ts_code:
         normalized["raw_symbol"] = ts_code.group(0)
     return normalized
+
+
+def _normalize_participation_types(items: List[Any]) -> List[str]:
+    """Normalizes each intent's participation_type in place.
+
+    A missing or unrecognised label becomes "" (unlabelled) with a warning
+    rather than failing the document: the label feeds statistics, while the
+    recommendation itself is still valid.
+    """
+    missing = 0
+    warnings: List[str] = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        value = item.get("participation_type")
+        if value is None or (isinstance(value, str) and not value.strip()):
+            item["participation_type"] = ""
+            missing += 1
+            continue
+        label = value.strip().upper() if isinstance(value, str) else ""
+        if label in PARTICIPATION_TYPES:
+            item["participation_type"] = label
+            continue
+        item["participation_type"] = ""
+        warnings.append(
+            f"raw_intents[{index}] participation_type {str(value)[:40]!r} is not one of "
+            f"{', '.join(PARTICIPATION_TYPES)}; recorded as unlabelled"
+        )
+    if missing:
+        warnings.insert(
+            0,
+            f"participation_type missing on {missing} of {len(items)} raw intents; recorded as unlabelled",
+        )
+    return warnings
 
 
 def _float_or_zero(value: Any) -> float:

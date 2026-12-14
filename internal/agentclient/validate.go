@@ -76,6 +76,9 @@ func validateRawIntent(intent AgentRawIntent) error {
 	if len(intent.Evidence) == 0 {
 		return fmt.Errorf("evidence is required")
 	}
+	if !intent.ParticipationType.Valid() {
+		return fmt.Errorf("participation_type %q is not a known participation type", intent.ParticipationType)
+	}
 	return nil
 }
 
@@ -90,6 +93,7 @@ func validateCandidatePlanInput(input AgentCandidatePlanInput) error {
 		Evidence:           input.Evidence,
 		Risks:              input.Risks,
 		Confidence:         input.Confidence,
+		ParticipationType:  input.ParticipationType,
 	}
 	if err := validateRawIntent(raw); err != nil {
 		return err

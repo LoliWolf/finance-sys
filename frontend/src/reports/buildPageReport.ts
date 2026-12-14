@@ -1,6 +1,6 @@
 import type { PageExportSnapshot, PrintablePageReport, ReportSection } from './types'
 import type { ArticleWinStats, BenchmarkStats, BloggerWindowSummary, RecommendationPerformanceList, WinRateInterval } from '../api/types'
-import { assetTypeLabel, marketLabel, formatDate, formatInterval, formatNumber, formatPercent, formatCurrency, rankingSortLabels } from '../utils/format'
+import { assetTypeLabel, marketLabel, formatDate, formatInterval, formatNumber, formatPercent, formatCurrency, participationLabel, rankingSortLabels } from '../utils/format'
 
 const statusLabels: Record<string,string> = { READY:'已有结果', PENDING:'未到期', INCOMPLETE:'行情不全', NO_SECURITY:'未识别', FAILED:'失败', UNSUPPORTED:'暂不支持', PLANNED:'分析完成', PARSED:'已解析', INGESTED:'已入库', ANALYZING:'分析中', INVALID:'无有效推荐', EMPTY:'无推荐', NEEDS_EVALUATION:'待补算', PARTIAL:'部分可用', QUEUED:'排队中', RUNNING:'运行中', SUCCEEDED:'成功', OPEN:'持有中', CLOSED:'已平仓', EXIT_PENDING:'待退出', BUY:'买入', SELL:'卖出', FILLED:'已成交', PARTIALLY_FILLED:'部分成交', REJECTED:'已拒绝', CANCELED:'已撤单' }
 const state = (v: string | null | undefined) => v ? statusLabels[v] || v : '—'
@@ -82,7 +82,7 @@ export function buildPageReport(snapshot:PageExportSnapshot):PrintablePageReport
       result.title=`${prices.security_name||r.symbol} · 单条推荐复盘`
       result.subtitle=`${r.blogger_name} · ${formatDate(r.recommend_date)} · ${direction(r.direction)} · #${r.recommendation_event_id}`
       result.meta.push(`${prices.ts_code||r.symbol} · ${marketLabel(r.market)} · ${assetTypeLabel(r.asset_type)}`)
-      result.sections.push({title:'原始观点',paragraphs:[r.thesis||'未记录观点',`博主：${r.blogger_name}；机构：${r.institution||'未标注'}；置信度：${pct(r.confidence)}；推荐状态：${state(r.recommendation_status)}`]})
+      result.sections.push({title:'原始观点',paragraphs:[r.thesis||'未记录观点',`博主：${r.blogger_name}；机构：${r.institution||'未标注'}；参与类型：${participationLabel(r.participation_type)||'未标注'}；置信度：${pct(r.confidence)}；推荐状态：${state(r.recommendation_status)}`]})
       result.sections.push({title:'推荐前后价格路径',description:'推荐前 5 个、推荐后至多 90 个行情点的收盘价路径，以入场日为基准复权；不对缺失行情补零。完整 OHLC 数据见后附表。',chart:{type:'line',title:'收盘价路径',points:prices.items.map(i=>({label:formatDate(i.trade_date),value:number(i.close_price)}))}})
       result.sections.push(table('窗口指标',['窗口 / 来源','状态 / 说明','入场日期 / 价格','退出日期 / 价格','方向收益','最大有利 / 不利','最大回撤','胜负 / 行情覆盖','同期基准 / 超额'],metrics.map(m=>[`${m.window_days} 日\n${m.quote_source}`,`${state(m.status)}\n${m.reason_message||''}`,`${formatDate(m.entry_date)}\n${num(m.entry_price)}`,`${formatDate(m.exit_date)}\n${num(m.exit_close_price)}`,pct(m.direction_return_ratio,m.status==='READY'?1:0),`${pct(m.max_favorable_return_ratio,m.status==='READY'?1:0)} / ${pct(m.max_adverse_return_ratio,m.status==='READY'?1:0)}`,pct(m.max_drawdown_ratio,m.status==='READY'?1:0),`${m.status!=='READY'||m.win_flag==null?'—':m.win_flag?'胜':'负'}\n${m.actual_quote_count} / ${m.expected_quote_count}`,`${pct(m.benchmark_return_ratio)} / ${pct(m.excess_return_ratio)}`])))
       result.sections.push({title:'原文证据',paragraphs:r.evidence.length?r.evidence.map(e=>`片段 ${e.chunk_index}\n${e.text}`):['没有单独存储的证据片段。']})

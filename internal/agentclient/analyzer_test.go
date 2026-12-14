@@ -287,3 +287,33 @@ func testCandidatePlanInput(rawSymbol, tsCode, symbol, name string) agentclient.
 		Confidence:         0.81,
 	}
 }
+
+func TestAnalyzerCarriesParticipationType(t *testing.T) {
+	resolved := testCandidatePlanInput("新易盛", "300502.SZ", "300502", "新易盛")
+	resolved.IntentID = "intent-1"
+	resolved.ParticipationType = domain.ParticipationTypeBuy
+	unresolved := testRawIntent("CPO板块")
+	unresolved.IntentID = "intent-2"
+	unresolved.ParticipationType = domain.ParticipationTypeWatch
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeAgentResponse(t, w, agentclient.ResolveDocumentResponse{
+			SchemaVersion:      agentclient.ResponseSchemaVersion,
+			AgentVersion:       "test-agent",
+			Status:             agentclient.AgentStatusPartial,
+			RawIntents:         []agentclient.AgentRawIntent{unresolved},
+			CandidatePlanInput: []agentclient.AgentCandidatePlanInput{resolved},
+		})
+	}))
+	defer server.Close()
+
+	analyzer := agentclient.NewAnalyzer(testRuntimeWithAgent(server.URL), nil)
+	intents, err := analyzer.Analyze(context.Background(), domain.Document{ID: 10, Author: "M4 Tester"}, domain.ParseRun{
+		ID:          20,
+		CleanedText: "今天买了新易盛，CPO板块回踩再看",
+		Chunks:      []domain.Chunk{{Index: 0, Text: "今天买了新易盛，CPO板块回踩再看"}},
+	})
+	require.NoError(t, err)
+	require.Len(t, intents, 2)
+	require.Equal(t, domain.ParticipationTypeBuy, intents[0].ParticipationType)
+	require.Equal(t, domain.ParticipationTypeWatch, intents[1].ParticipationType)
+}

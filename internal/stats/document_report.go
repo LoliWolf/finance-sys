@@ -58,6 +58,7 @@ type documentRecommendationRow struct {
 	ReferencePrice        float64
 	Confidence            float64
 	RecommendationStatus  string
+	ParticipationType     string
 	Thesis                string
 }
 
@@ -181,7 +182,7 @@ func (s *Service) DocumentReport(ctx context.Context, documentID int64) (*Docume
 		Select(`re.id AS recommendation_event_id, re.blogger_id, b.name AS blogger_name, b.institution,
 			COALESCE(sm.ts_code, '') AS ts_code, re.symbol, COALESCE(sm.name, '') AS security_name,
 			re.asset_type, re.market, COALESCE(sm.sector_type, '') AS sector_type, re.direction,
-			re.recommend_date, re.reference_price, re.confidence, re.status AS recommendation_status, re.thesis`).
+			re.recommend_date, re.reference_price, re.confidence, re.status AS recommendation_status, re.participation_type, re.thesis`).
 		Joins("JOIN bloggers AS b ON b.id = re.blogger_id").
 		Joins("LEFT JOIN security_master AS sm ON sm.ts_code = CASE WHEN re.symbol LIKE '%.%' THEN re.symbol ELSE CONCAT(re.symbol, '.', re.market) END").
 		Where("re.source_document_id = ?", documentID).
@@ -252,6 +253,7 @@ func (s *Service) DocumentReport(ctx context.Context, documentID int64) (*Docume
 			ReferencePrice:        row.ReferencePrice,
 			Confidence:            row.Confidence,
 			RecommendationStatus:  row.RecommendationStatus,
+			ParticipationType:     row.ParticipationType,
 			Thesis:                row.Thesis,
 			Evidence:              evidenceByEvent[row.RecommendationEventID],
 			Windows:               make([]DocumentReportWindowMetric, 0, len(windows)),
