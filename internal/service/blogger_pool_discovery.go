@@ -217,7 +217,7 @@ func (s *BloggerPoolService) queueDiscovered(ctx context.Context, cfg *config.Co
 		if summary.Added >= summary.Budget {
 			break
 		}
-		if candidate.UserID <= 0 || candidate.FollowersCount < minFollowers {
+		if candidate.UserID <= 0 || candidate.FollowersCount != nil && *candidate.FollowersCount < minFollowers {
 			continue
 		}
 		existing, err := dal.BloggerPoolAccounts.GetByKey(ctx, s.db, uint16(source.sourceType), candidate.UserID)
@@ -227,9 +227,12 @@ func (s *BloggerPoolService) queueDiscovered(ctx context.Context, cfg *config.Co
 			return err
 		default:
 			if existing.Status == string(domain.BloggerPoolStatusRejected) && (existing.RejectUntil == nil || !now.Before(*existing.RejectUntil)) {
+				set := map[string]any{"reject_until": nil, "candidate_at": now, "discovered_via": poolChannels(candidate)}
+				if candidate.FollowersCount != nil {
+					set["followers_count"] = *candidate.FollowersCount
+				}
 				if _, err := s.apply(ctx, *existing, poolChange{action: domain.BloggerPoolActionAddCandidate, to: domain.BloggerPoolStatusCandidate,
-					rule: domain.BloggerPoolRuleDiscovered, reason: "冷却期满后再次被发现", by: poolDecidedBySystem,
-					set: map[string]any{"reject_until": nil, "candidate_at": now, "followers_count": candidate.FollowersCount, "discovered_via": poolChannels(candidate)}}); err != nil {
+					rule: domain.BloggerPoolRuleDiscovered, reason: "冷却期满后再次被发现", by: poolDecidedBySystem, set: set}); err != nil {
 					return err
 				}
 				summary.Added++
@@ -239,9 +242,8 @@ func (s *BloggerPoolService) queueDiscovered(ctx context.Context, cfg *config.Co
 			continue
 		}
 		model := newPoolAccount(uint16(source.sourceType), candidate.UserID, candidate.ScreenName, now)
-		followers := candidate.FollowersCount
 		model.Status, model.StatusReason = string(domain.BloggerPoolStatusCandidate), "发现任务找到，等待准入验证"
-		model.Origin, model.DiscoveredVia, model.CandidateAt, model.FollowersCount = domain.BloggerPoolOriginDiscovery, poolChannels(candidate), &now, &followers
+		model.Origin, model.DiscoveredVia, model.CandidateAt, model.FollowersCount = domain.BloggerPoolOriginDiscovery, poolChannels(candidate), &now, candidate.FollowersCount
 		if err := s.insertAccount(ctx, &model, domain.BloggerPoolActionAddCandidate, domain.BloggerPoolRuleDiscovered, poolDecidedBySystem); err != nil {
 			return err
 		}

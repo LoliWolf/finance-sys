@@ -230,10 +230,14 @@ func (s *BloggerPoolService) Overview(ctx context.Context) (*PoolOverview, error
 	if err != nil {
 		return nil, err
 	}
-	// Recently changed active accounts are the promoted ones; legacy imports
-	// would flood the list.
+	// Only real changes: accounts still in the status they were stored with
+	// (the legacy import, blacklist entries seen on a desk) would flood the
+	// list, and recently changed active accounts are the promoted ones.
 	recentChanges := recent[:0]
 	for _, account := range recent {
+		if account.StatusChangedAt.Equal(account.CreatedAt) {
+			continue
+		}
 		if account.Status != string(domain.BloggerPoolStatusActive) || account.PromotedAt != nil {
 			recentChanges = append(recentChanges, account)
 		}

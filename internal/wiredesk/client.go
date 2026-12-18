@@ -312,13 +312,14 @@ const (
 )
 
 // DiscoveryCandidate is an account a discovery run found. The desk leaves
-// out blacklisted and subscribed accounts.
+// out blacklisted and subscribed accounts. FollowersCount is nil when the
+// channel did not show it; admission reads it when it subscribes.
 type DiscoveryCandidate struct {
 	ID             int64     `json:"id"`
 	RunID          int64     `json:"run_id"`
 	UserID         int64     `json:"user_id"`
 	ScreenName     string    `json:"screen_name"`
-	FollowersCount int64     `json:"followers_count"`
+	FollowersCount *int64    `json:"followers_count"`
 	Channels       []string  `json:"channels"`
 	SignalScore    float64   `json:"signal_score"`
 	SampleIDs      []int64   `json:"sample_ids"`

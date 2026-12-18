@@ -679,16 +679,16 @@ button { color: inherit; }
 .pool-toolbar p { max-width: 720px; margin: 4px 0 0; font-size: 12px; line-height: 1.6; }
 .pool-toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pool-toolbar-actions .button { min-height: 34px; padding: 0 12px; font-size: 12px; }
-.pool-funnel { margin-bottom: 18px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.pool-funnel { margin-bottom: 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
 .pool-funnel-card { padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 15px; background: linear-gradient(160deg, rgba(250,247,241,.95), rgba(240,234,223,.7)); box-shadow: var(--shadow); animation: pool-rise .45s ease both; }
 .pool-funnel-card:nth-child(2) { animation-delay: .06s; }
 .pool-funnel-card:nth-child(3) { animation-delay: .12s; }
 .pool-funnel-card.below { border-color: rgba(189,103,79,.45); }
-.pool-funnel-card header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 10px; }
-.pool-funnel-card header strong { font-family: "Iowan Old Style", "Songti SC", Georgia, serif; font-size: 18px; }
+.pool-funnel-card header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 8px; margin-bottom: 10px; }
+.pool-funnel-card header strong { font-family: "Iowan Old Style", "Songti SC", Georgia, serif; font-size: 18px; white-space: nowrap; }
 .pool-funnel-card header span { color: var(--ink-soft); font-size: 12px; }
-.pool-funnel-card ul { margin: 0 0 6px; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.pool-funnel-card li { padding: 6px 8px; border-radius: 9px; background: rgba(255,255,255,.45); display: grid; gap: 2px; font-size: 11px; color: var(--ink-soft); }
+.pool-funnel-card ul { margin: 0 0 6px; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
+.pool-funnel-card li { padding: 6px 8px; border-radius: 9px; background: rgba(255,255,255,.45); display: grid; gap: 2px; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
 .pool-funnel-card li b { color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
 .pool-funnel-card li.trial { background: rgba(207,107,77,.1); }
 .pool-funnel-card li.active { background: rgba(82,114,95,.12); }
@@ -715,7 +715,7 @@ button { color: inherit; }
 .pool-link { padding: 0; display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; color: var(--terracotta-deep); font: inherit; font-size: 12px; cursor: pointer; }
 @keyframes pool-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (max-width: 900px) {
-  .pool-funnel, .pool-logs { grid-template-columns: 1fr; }
+  .pool-logs { grid-template-columns: 1fr; }
 }
 
 /* Target governance */

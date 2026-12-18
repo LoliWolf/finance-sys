@@ -284,6 +284,7 @@ func TestPoolSyncImportsLegacyAccountsThenFollowsTheDesk(t *testing.T) {
 	require.Equal(t, string(domain.BloggerPoolStatusUnsubscribed), f.account(t, 102).Status)
 	require.Equal(t, string(domain.BloggerPoolStatusBlacklisted), f.account(t, 103).Status)
 	require.Equal(t, string(domain.BloggerPoolStatusBlacklisted), f.account(t, 104).Status)
+	require.NotNil(t, f.account(t, 104).PushEligibleFrom, "a blacklisted legacy account's old posts keep counting in replays")
 
 	// Subscribed on the desk after the pool existed: a trial, out of the digests.
 	desk.subscriptions = append(desk.subscriptions, wiredesk.Subscription{ID: 5, UserID: 105, ScreenName: "戊", Enabled: true, FollowersCount: 300, CreatedAt: f.now.AddDate(0, 0, -2)})
@@ -596,8 +597,12 @@ func TestPoolDiscoveryQueuesNewCandidatesWithinTheWeeklyBudget(t *testing.T) {
 		userID    int64
 		followers int64
 	}{{601, 500}, {602, 50}, {603, 900}, {604, 300}, {605, 300}, {606, 300}, {607, 300}} {
+		followers := &candidate.followers
+		if candidate.userID == 606 {
+			followers = nil // not shown by the channel: admission checks it
+		}
 		discovery.candidates = append(discovery.candidates, wiredesk.DiscoveryCandidate{RunID: 7, UserID: candidate.userID, ScreenName: fmt.Sprintf("候选%d", candidate.userID),
-			FollowersCount: candidate.followers, Channels: []string{"热帖"}, SignalScore: 1 - float64(index)/10})
+			FollowersCount: followers, Channels: []string{"热帖"}, SignalScore: 1 - float64(index)/10})
 	}
 
 	result, err := f.service.RunDiscovery(ctx)
