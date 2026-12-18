@@ -125,3 +125,63 @@ func TestNewValidatesConfig(t *testing.T) {
 	_, err = New("ths desk", config.WireDeskDocumentSourceConfig{BaseURL: "http://127.0.0.1:30013"})
 	require.ErrorContains(t, err, "ths desk request_timeout_ms")
 }
+
+func TestSubscribeAcksTheBaselineAndClassifiesConflicts(t *testing.T) {
+	answers := map[int64]string{
+		7: `{"subscription":{"id":70,"user_id":7,"screen_name":"新人","enabled":true,"followers_count":321,"baseline_done":false,"created_at":"2026-12-19T10:00:00+08:00"}}`,
+		8: `{"error":"该用户在黑名单中，不能订阅","blacklisted":true}`,
+		9: `{"error":"该用户已订阅","subscription":{"id":90,"user_id":9}}`,
+	}
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/subscriptions", r.URL.Path)
+		var body struct {
+			UserID      int64 `json:"user_id"`
+			AckBaseline bool  `json:"ack_baseline"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		require.True(t, body.AckBaseline)
+		if body.UserID != 7 {
+			w.WriteHeader(http.StatusConflict)
+		}
+		_, _ = w.Write([]byte(answers[body.UserID]))
+	}, "")
+	subscription, err := client.Subscribe(context.Background(), 7, true)
+	require.NoError(t, err)
+	require.Equal(t, int64(70), subscription.ID)
+	require.Equal(t, int64(321), subscription.FollowersCount)
+	require.False(t, subscription.BaselineDone)
+	_, err = client.Subscribe(context.Background(), 8, true)
+	require.ErrorIs(t, err, ErrBlacklisted)
+	_, err = client.Subscribe(context.Background(), 9, true)
+	require.ErrorIs(t, err, ErrAlreadySubscribed)
+}
+
+func TestDiscoveryReturnsTheRunningRunAndReportsMissingSupport(t *testing.T) {
+	supported := true
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case !supported:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not found"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/discovery/runs":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"已有发现任务在运行","run":{"id":3,"status":"RUNNING"}}`))
+		case r.URL.Path == "/api/discovery/candidates":
+			require.Equal(t, "3", r.URL.Query().Get("run_id"))
+			_, _ = w.Write([]byte(`{"items":[{"id":1,"run_id":3,"user_id":9688305908969519,"screen_name":"候选","followers_count":800,"channels":["热帖"],"signal_score":0.7}]}`))
+		default:
+			t.Fatalf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	}, "")
+	run, err := client.StartDiscovery(context.Background(), 50, 90)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), run.ID)
+	require.Equal(t, DiscoveryRunning, run.Status)
+	candidates, err := client.DiscoveryCandidates(context.Background(), 3, 100)
+	require.NoError(t, err)
+	require.Equal(t, int64(9688305908969519), candidates[0].UserID)
+	supported = false
+	_, err = client.StartDiscovery(context.Background(), 50, 90)
+	require.ErrorIs(t, err, ErrDiscoveryUnsupported)
+}

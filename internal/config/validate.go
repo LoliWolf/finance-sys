@@ -192,8 +192,33 @@ func Validate(cfg *Config) error {
 		if cfg.Scheduler.NotificationIngestionDeadline.Enabled {
 			validateDailySchedule("scheduler.notification_ingestion_deadline", cfg.Scheduler.NotificationIngestionDeadline, require)
 		}
+		for name, weekly := range map[string]WeeklyTaskScheduleConfig{
+			"scheduler.blogger_pool_discovery": cfg.Scheduler.BloggerPoolDiscovery,
+			"scheduler.blogger_pool_review":    cfg.Scheduler.BloggerPoolReview,
+		} {
+			if weekly.Enabled {
+				validateWeeklySchedule(name, weekly, require)
+				require(cfg.BloggerPool.Enabled, "blogger_pool must be enabled when "+name+" is enabled")
+			}
+		}
+		for name, daily := range map[string]DailyTaskScheduleConfig{
+			"scheduler.blogger_pool_admission": cfg.Scheduler.BloggerPoolAdmission,
+			"scheduler.blogger_pool_trial":     cfg.Scheduler.BloggerPoolTrial,
+		} {
+			if daily.Enabled {
+				validateDailySchedule(name, daily, require)
+				require(cfg.BloggerPool.Enabled, "blogger_pool must be enabled when "+name+" is enabled")
+			}
+		}
+		if cfg.Scheduler.BloggerPoolDiscovery.Enabled {
+			require(len(cfg.BloggerPool.Discovery.Sources) > 0, "blogger_pool.discovery.sources must list a desk when scheduler.blogger_pool_discovery is enabled")
+			require(cfg.BloggerPool.Discovery.MaxRequests > 0, "blogger_pool.discovery.max_requests must be positive when scheduler.blogger_pool_discovery is enabled")
+		}
 	}
 	validateNotifications(cfg, require)
+	if cfg.BloggerPool.Enabled {
+		validateBloggerPool(cfg, require)
+	}
 	if cfg.Trading.Enabled || strings.TrimSpace(cfg.Trading.Provider) != "" {
 		validateTrading(cfg.Trading, require)
 		if cfg.Trading.Scheduler.Enabled {
@@ -395,6 +420,73 @@ func sameStringSet(actual, expected []string) bool {
 func validateDailySchedule(name string, cfg DailyTaskScheduleConfig, require func(bool, string)) {
 	require(cfg.Hour >= 0 && cfg.Hour <= 23, name+".hour must be in [0,23]")
 	require(cfg.Minute >= 0 && cfg.Minute <= 59, name+".minute must be in [0,59]")
+}
+
+func validateWeeklySchedule(name string, cfg WeeklyTaskScheduleConfig, require func(bool, string)) {
+	require(cfg.Weekday >= 1 && cfg.Weekday <= 7, name+".weekday must be in [1,7] (1 = Monday)")
+	require(cfg.Hour >= 0 && cfg.Hour <= 23, name+".hour must be in [0,23]")
+	require(cfg.Minute >= 0 && cfg.Minute <= 59, name+".minute must be in [0,59]")
+}
+
+// bloggerPoolDesks are the desk keys the pool manages, with their sources.
+var bloggerPoolDesks = map[string]func(*Config) WireDeskDocumentSourceConfig{
+	"ths":       func(c *Config) WireDeskDocumentSourceConfig { return c.ExternalDocuments.THS },
+	"eastmoney": func(c *Config) WireDeskDocumentSourceConfig { return c.ExternalDocuments.Eastmoney },
+	"xueqiu":    func(c *Config) WireDeskDocumentSourceConfig { return c.ExternalDocuments.Xueqiu },
+}
+
+func validateBloggerPool(cfg *Config, require func(bool, string)) {
+	pool := cfg.BloggerPool
+	require(pool.WindowDays > 0, "blogger_pool.window_days must be positive")
+	for key, target := range pool.TargetEnabled {
+		_, known := bloggerPoolDesks[key]
+		require(known, fmt.Sprintf("blogger_pool.target_enabled has unknown desk %q (expected ths, eastmoney or xueqiu)", key))
+		require(target >= 0, fmt.Sprintf("blogger_pool.target_enabled.%s must not be negative", key))
+	}
+	require(pool.TargetTolerance >= 0 && pool.TargetTolerance < 1, "blogger_pool.target_tolerance must be in [0,1)")
+	require(pool.ReportShareMinLabelled >= 1, "blogger_pool.report_share_min_labelled must be at least 1")
+
+	admission := pool.Admission
+	require(admission.MinFollowers >= 0, "blogger_pool.admission.min_followers must not be negative")
+	require(admission.SampleLookbackDays >= 1, "blogger_pool.admission.sample_lookback_days must be at least 1")
+	require(admission.SampleArticles >= 1 && admission.SampleArticles <= 10, "blogger_pool.admission.sample_articles must be in [1,10]")
+	require(admission.DailyLimitPerSource >= 1, "blogger_pool.admission.daily_limit_per_source must be at least 1")
+	require(admission.WeeklyLimitPerSource >= admission.DailyLimitPerSource, "blogger_pool.admission.weekly_limit_per_source must not be below daily_limit_per_source")
+	require(admission.Concurrency >= 1 && admission.Concurrency <= 10, "blogger_pool.admission.concurrency must be in [1,10]")
+	require(admission.BaselineWaitSeconds >= 0 && admission.BaselineWaitSeconds <= 3600, "blogger_pool.admission.baseline_wait_seconds must be in [0,3600]")
+	require(admission.RejectCooldownDays >= 0, "blogger_pool.admission.reject_cooldown_days must not be negative")
+
+	trial := pool.Trial
+	require(trial.Days >= 1, "blogger_pool.trial.days must be at least 1")
+	require(trial.MinRecommendedDocs >= 0, "blogger_pool.trial.min_recommended_docs must not be negative")
+	require(trial.MaxReportShare > 0 && trial.MaxReportShare <= 1, "blogger_pool.trial.max_report_share must be in (0,1]")
+	require(trial.MinEvaluatedArticles >= 1, "blogger_pool.trial.min_evaluated_articles must be at least 1")
+
+	review := pool.Review
+	require(review.LookbackDays >= 1, "blogger_pool.review.lookback_days must be at least 1")
+	require(review.InactiveDays >= 1, "blogger_pool.review.inactive_days must be at least 1")
+	require(review.NeverRecommendedMinAnalyzed >= 1, "blogger_pool.review.never_recommended_min_analyzed must be at least 1")
+	require(review.PoorMinEvaluatedArticles >= 1, "blogger_pool.review.poor_min_evaluated_articles must be at least 1")
+	require(review.ReportShareNote > 0 && review.ReportShareNote <= 1, "blogger_pool.review.report_share_note must be in (0,1]")
+	require(review.SnoozeDays >= 0, "blogger_pool.review.snooze_days must not be negative")
+
+	discovery := pool.Discovery
+	seen := map[string]struct{}{}
+	for _, key := range discovery.Sources {
+		desk, known := bloggerPoolDesks[key]
+		require(known, fmt.Sprintf("blogger_pool.discovery.sources has unknown desk %q (expected ths, eastmoney or xueqiu)", key))
+		_, repeated := seen[key]
+		require(!repeated, fmt.Sprintf("blogger_pool.discovery.sources lists %q twice", key))
+		seen[key] = struct{}{}
+		if known {
+			require(desk(cfg).Enabled, fmt.Sprintf("external_documents.%s must be enabled when blogger_pool.discovery.sources lists it", key))
+		}
+	}
+	require(discovery.MaxRequests >= 0, "blogger_pool.discovery.max_requests must not be negative")
+	require(discovery.MaxCandidatesPerSource >= 0, "blogger_pool.discovery.max_candidates_per_source must not be negative")
+	if len(discovery.Sources) > 0 {
+		require(discovery.RunTimeoutMinutes >= 1 && discovery.RunTimeoutMinutes <= 600, "blogger_pool.discovery.run_timeout_minutes must be in [1,600]")
+	}
 }
 
 var (

@@ -39,40 +39,81 @@ type operationTask struct {
 	schedule func(*config.Config) config.DailyTaskScheduleConfig
 	// active reports whether the feature behind the task is switched on.
 	active func(*config.Config) bool
+	// weekday is set for weekly tasks (1 = Monday); schedule then gives the
+	// time of that day.
+	weekday func(*config.Config) int
 }
+
+// scheduledOn is the task's schedule for the day of now: weekly tasks are
+// not scheduled on their other days.
+func (t operationTask) scheduledOn(cfg *config.Config, now time.Time) config.DailyTaskScheduleConfig {
+	schedule := t.schedule(cfg)
+	if t.weekday != nil && isoWeekday(now) != t.weekday(cfg) {
+		schedule.Enabled = false
+	}
+	return schedule
+}
+
+// isoWeekday numbers Monday 1 to Sunday 7.
+func isoWeekday(at time.Time) int {
+	if at.Weekday() == time.Sunday {
+		return 7
+	}
+	return int(at.Weekday())
+}
+
+func weeklyAsDaily(schedule config.WeeklyTaskScheduleConfig) config.DailyTaskScheduleConfig {
+	return config.DailyTaskScheduleConfig{Enabled: schedule.Enabled, Hour: schedule.Hour, Minute: schedule.Minute}
+}
+
+func bloggerPoolActive(c *config.Config) bool { return c.BloggerPool.Enabled }
 
 var operationTasks = []operationTask{
 	{domain.ScheduledTaskTypeSecurityMasterRefresh, "security_master_refresh", "证券主数据刷新", "market",
-		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.SecurityMasterRefresh }, alwaysActive},
+		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.SecurityMasterRefresh }, alwaysActive, nil},
 	{domain.ScheduledTaskTypeStockDailyPreviousDay, "stock_daily_previous_day", "行情同步", "market",
-		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.StockDailyPreviousDay }, alwaysActive},
+		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.StockDailyPreviousDay }, alwaysActive, nil},
 	{domain.ScheduledTaskTypeHKDailySync, "hk_daily_sync", "港股行情同步", "market",
 		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.HKDailySync },
-		func(c *config.Config) bool { return c.MarketData.Enabled && c.MarketData.HK.Enabled }},
+		func(c *config.Config) bool { return c.MarketData.Enabled && c.MarketData.HK.Enabled }, nil},
 	{domain.ScheduledTaskTypeEvaluationRecent, "recommendation_evaluation_recent", "推荐表现评估", "market",
 		func(c *config.Config) config.DailyTaskScheduleConfig {
 			return c.Scheduler.RecommendationEvaluationRecent
-		}, alwaysActive},
+		}, alwaysActive, nil},
 	{domain.ScheduledTaskTypeTHSDocuments, "ths_document_ingestion", "同花顺入库", "ingestion",
 		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.THSDocumentIngestion },
-		func(c *config.Config) bool { return c.ExternalDocuments.THS.Enabled }},
+		func(c *config.Config) bool { return c.ExternalDocuments.THS.Enabled }, nil},
 	{domain.ScheduledTaskTypeEastmoneyDocuments, "eastmoney_document_ingestion", "东方财富入库", "ingestion",
 		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.EastmoneyDocumentIngestion },
-		func(c *config.Config) bool { return c.ExternalDocuments.Eastmoney.Enabled }},
+		func(c *config.Config) bool { return c.ExternalDocuments.Eastmoney.Enabled }, nil},
 	{domain.ScheduledTaskTypeXueqiuDocuments, "xueqiu_document_ingestion", "雪球入库", "ingestion",
 		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.XueqiuDocumentIngestion },
-		func(c *config.Config) bool { return c.ExternalDocuments.Xueqiu.Enabled }},
+		func(c *config.Config) bool { return c.ExternalDocuments.Xueqiu.Enabled }, nil},
 	{domain.ScheduledTaskTypeOpenListDocuments, "openlist_document_ingestion", "OpenList 入库", "ingestion",
 		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.OpenListDocumentIngestion },
-		func(c *config.Config) bool { return c.ExternalDocuments.OpenList.Enabled }},
+		func(c *config.Config) bool { return c.ExternalDocuments.OpenList.Enabled }, nil},
 	{domain.ScheduledTaskTypeConsensusNotification, "consensus_notification", "多人共识推送", "notification",
 		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.ConsensusNotification },
-		func(c *config.Config) bool { return c.Notifications.Ntfy.Enabled && c.Notifications.Consensus.Enabled }},
+		func(c *config.Config) bool { return c.Notifications.Ntfy.Enabled && c.Notifications.Consensus.Enabled }, nil},
 	{domain.ScheduledTaskTypeTopBloggerNotification, "top_blogger_notification", "高胜率博主推送", "notification",
 		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.TopBloggerNotification },
 		func(c *config.Config) bool {
 			return c.Notifications.Ntfy.Enabled && c.Notifications.TopBloggers.Enabled
-		}},
+		}, nil},
+	{domain.ScheduledTaskTypeBloggerPoolDiscovery, "blogger_pool_discovery", "博主池发现候选", "pool",
+		func(c *config.Config) config.DailyTaskScheduleConfig {
+			return weeklyAsDaily(c.Scheduler.BloggerPoolDiscovery)
+		},
+		bloggerPoolActive, func(c *config.Config) int { return c.Scheduler.BloggerPoolDiscovery.Weekday }},
+	{domain.ScheduledTaskTypeBloggerPoolAdmission, "blogger_pool_admission", "博主池准入验证", "pool",
+		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.BloggerPoolAdmission }, bloggerPoolActive, nil},
+	{domain.ScheduledTaskTypeBloggerPoolTrial, "blogger_pool_trial", "博主池试用评估", "pool",
+		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.BloggerPoolTrial }, bloggerPoolActive, nil},
+	{domain.ScheduledTaskTypeBloggerPoolReview, "blogger_pool_review", "博主池复审", "pool",
+		func(c *config.Config) config.DailyTaskScheduleConfig {
+			return weeklyAsDaily(c.Scheduler.BloggerPoolReview)
+		},
+		bloggerPoolActive, func(c *config.Config) int { return c.Scheduler.BloggerPoolReview.Weekday }},
 }
 
 func alwaysActive(*config.Config) bool { return true }
@@ -275,13 +316,15 @@ func NewOperationsService(db *gorm.DB, runtime *config.Runtime, tasks *Scheduled
 }
 
 type OperationScheduleEntry struct {
-	TaskType   int    `json:"task_type"`
-	Key        string `json:"key"`
-	Label      string `json:"label"`
-	Group      string `json:"group"`
-	Enabled    bool   `json:"enabled"`
-	Time       string `json:"time"`
-	Rerunnable bool   `json:"rerunnable"`
+	TaskType int    `json:"task_type"`
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Group    string `json:"group"`
+	Enabled  bool   `json:"enabled"`
+	Time     string `json:"time"`
+	// Weekday is set for weekly tasks (1 = Monday).
+	Weekday    int  `json:"weekday,omitempty"`
+	Rerunnable bool `json:"rerunnable"`
 }
 
 type OperationRunView struct {
@@ -469,7 +512,7 @@ func operationSchedule(cfg *config.Config) []OperationScheduleEntry {
 	entries := make([]OperationScheduleEntry, 0, len(operationTasks))
 	for _, task := range operationTasks {
 		schedule := task.schedule(cfg)
-		entries = append(entries, OperationScheduleEntry{
+		entry := OperationScheduleEntry{
 			TaskType:   int(task.taskType),
 			Key:        task.key,
 			Label:      task.label,
@@ -477,7 +520,11 @@ func operationSchedule(cfg *config.Config) []OperationScheduleEntry {
 			Enabled:    cfg.Scheduler.Enabled && schedule.Enabled && task.active(cfg),
 			Time:       fmt.Sprintf("%02d:%02d", schedule.Hour, schedule.Minute),
 			Rerunnable: rerunnableTaskTypes[task.taskType],
-		})
+		}
+		if task.weekday != nil {
+			entry.Weekday = task.weekday(cfg)
+		}
+		entries = append(entries, entry)
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Time < entries[j].Time })
 	return entries

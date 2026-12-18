@@ -465,28 +465,10 @@ func (s *BloggerReportService) blacklistOnDesk(ctx context.Context, source blogg
 	for _, item := range items {
 		authors[item.UserID] = struct{}{}
 	}
-	var ids []int64
-	for afterID := int64(0); ; {
-		page, err := desk.Pending(ctx, afterID, pendingScanPageSize)
-		if err != nil {
-			return true, fmt.Errorf("listed, but reading pending posts failed: %w", err)
-		}
-		for _, article := range page.Items {
-			if _, ok := authors[article.Author.ID]; ok {
-				ids = append(ids, article.ID)
-			}
-		}
-		if !page.HasMore || page.NextAfterID <= afterID {
-			break
-		}
-		afterID = page.NextAfterID
+	acked, err := ackPendingPostsOf(ctx, desk, authors, blacklistAckedBy)
+	if err != nil {
+		return true, fmt.Errorf("listed, but acknowledging their pending posts failed: %w", err)
 	}
-	if len(ids) > 0 {
-		acked, err := desk.Ack(ctx, ids, blacklistAckedBy)
-		if err != nil {
-			return true, fmt.Errorf("listed, but acknowledging their pending posts failed: %w", err)
-		}
-		result.AckedPending = len(acked.Acked)
-	}
+	result.AckedPending = acked
 	return true, nil
 }

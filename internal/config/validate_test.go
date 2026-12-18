@@ -664,3 +664,48 @@ func TestValidateOperationAlertsAndDigestDeadline(t *testing.T) {
 	broken.Scheduler.NotificationIngestionDeadline = config.DailyTaskScheduleConfig{Enabled: true, Hour: 9, Minute: 60}
 	require.ErrorContains(t, config.Validate(&broken), "scheduler.notification_ingestion_deadline.minute")
 }
+
+func TestValidateBloggerPool(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/example_nacos_config.json")
+	require.NoError(t, err)
+	load := func() config.Config {
+		var cfg config.Config
+		require.NoError(t, json.Unmarshal(raw, &cfg))
+		cfg.BloggerPool.Enabled = true
+		cfg.ExternalDocuments.THS.Enabled = true
+		return cfg
+	}
+	cfg := load()
+	require.NoError(t, config.Validate(&cfg), "the example pool settings are valid once enabled")
+
+	for name, tc := range map[string]struct {
+		edit    func(*config.Config)
+		message string
+	}{
+		"unknown target desk": {func(c *config.Config) { c.BloggerPool.TargetEnabled["openlist"] = 10 }, "blogger_pool.target_enabled has unknown desk"},
+		"weekly below daily":  {func(c *config.Config) { c.BloggerPool.Admission.WeeklyLimitPerSource = 2 }, "weekly_limit_per_source"},
+		"report share":        {func(c *config.Config) { c.BloggerPool.Trial.MaxReportShare = 0 }, "blogger_pool.trial.max_report_share"},
+		"discovery desk off": {func(c *config.Config) {
+			c.BloggerPool.Discovery.Sources = []string{"xueqiu"}
+			c.ExternalDocuments.Xueqiu.Enabled = false
+		}, "external_documents.xueqiu must be enabled"},
+		"weekly weekday": {func(c *config.Config) {
+			c.Scheduler.Enabled = true
+			c.Scheduler.BloggerPoolReview = config.WeeklyTaskScheduleConfig{Enabled: true, Weekday: 0, Hour: 11, Minute: 30}
+		}, "scheduler.blogger_pool_review.weekday"},
+		"discovery schedule needs desks": {func(c *config.Config) {
+			c.Scheduler.Enabled = true
+			c.Scheduler.BloggerPoolDiscovery = config.WeeklyTaskScheduleConfig{Enabled: true, Weekday: 1, Hour: 10}
+		}, "blogger_pool.discovery.sources must list a desk"},
+	} {
+		cfg := load()
+		tc.edit(&cfg)
+		require.ErrorContains(t, config.Validate(&cfg), tc.message, name)
+	}
+
+	cfg = load()
+	cfg.BloggerPool.Enabled = false
+	cfg.Scheduler.Enabled = true
+	cfg.Scheduler.BloggerPoolTrial = config.DailyTaskScheduleConfig{Enabled: true, Hour: 11}
+	require.ErrorContains(t, config.Validate(&cfg), "blogger_pool must be enabled when scheduler.blogger_pool_trial is enabled")
+}

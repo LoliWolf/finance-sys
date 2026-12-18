@@ -95,6 +95,14 @@ func main() {
 			return "operation_alert"
 		case "blogger_blacklist_operations":
 			return "blogger_blacklist_operation"
+		case "blogger_pool_accounts":
+			return "blogger_pool_account"
+		case "blogger_pool_samples":
+			return "blogger_pool_sample"
+		case "blogger_pool_evaluations":
+			return "blogger_pool_evaluation"
+		case "blogger_pool_decisions":
+			return "blogger_pool_decision"
 		case "target_governance_decisions":
 			return "target_governance_decision"
 		case "external_document_ingestions":
@@ -250,6 +258,43 @@ func main() {
 			gen.FieldType("sent_at", "*time.Time"),
 		),
 		g.GenerateModelAs("blogger_blacklist_operations", "BloggerBlacklistOperation"),
+		g.GenerateModelAs("blogger_pool_accounts", "BloggerPoolAccount",
+			gen.FieldType("source_type", "uint16"),
+			gen.FieldType("followers_count", "*int64"),
+			gen.FieldType("desk_subscription_id", "*int64"),
+			gen.FieldType("subscribed_at", "*time.Time"),
+			gen.FieldType("candidate_at", "*time.Time"),
+			gen.FieldType("verified_at", "*time.Time"),
+			gen.FieldType("trial_started_at", "*time.Time"),
+			gen.FieldType("trial_ends_at", "*time.Time"),
+			gen.FieldType("promoted_at", "*time.Time"),
+			gen.FieldType("push_eligible_from", "*time.Time"),
+			gen.FieldType("reject_until", "*time.Time"),
+			gen.FieldType("proposal_evaluation_id", "*int64"),
+			gen.FieldType("proposed_at", "*time.Time"),
+			gen.FieldType("snoozed_until", "*time.Time"),
+			gen.FieldType("last_evaluation_id", "*int64"),
+		),
+		g.GenerateModelAs("blogger_pool_samples", "BloggerPoolSample",
+			gen.FieldType("published_at", "*time.Time"),
+			gen.FieldRename("targets_json", "TargetsJSON"),
+			gen.FieldType("targets_json", "[]byte"),
+			gen.FieldRename("url", "URL"),
+		),
+		g.GenerateModelAs("blogger_pool_evaluations", "BloggerPoolEvaluation",
+			gen.FieldType("win_rate", "*float64"),
+			gen.FieldType("win_rate_lower", "*float64"),
+			gen.FieldType("win_rate_upper", "*float64"),
+			gen.FieldType("pool_median", "*float64"),
+			gen.FieldType("avg_excess", "*float64"),
+			gen.FieldType("last_article_date", "*time.Time"),
+			gen.FieldRename("rules_json", "RulesJSON"),
+			gen.FieldType("rules_json", "[]byte"),
+		),
+		g.GenerateModelAs("blogger_pool_decisions", "BloggerPoolDecision",
+			gen.FieldType("evaluation_id", "*int64"),
+			gen.FieldType("undone_at", "*time.Time"),
+		),
 		g.GenerateModelAs("target_governance_decisions", "TargetGovernanceDecision",
 			gen.FieldRename("ts_code", "TSCode"),
 			gen.FieldType("security_master_id", "*int64"),

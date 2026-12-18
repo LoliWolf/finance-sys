@@ -10,7 +10,8 @@ import StatusBadge from '../components/StatusBadge.vue'
 import { formatDateTime, formatNumber } from '../utils/format'
 
 const REFRESH_MS = 60_000
-const groupLabels: Record<string, string> = { market: '行情与评估', ingestion: '文档入库', notification: '推送' }
+const groupLabels: Record<string, string> = { market: '行情与评估', ingestion: '文档入库', notification: '推送', pool: '博主池' }
+const weekdayLabels = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日']
 const skipReasonLabels: Record<string, string> = {
   MISSED_THS_START_WINDOW: '错过启动分钟',
   MISSED_XUEQIU_START_WINDOW: '错过启动分钟',
@@ -60,11 +61,23 @@ function isActive(entry: OperationScheduleEntry) {
   return (runsByType.value.get(entry.task_type) || []).some((run) => run.status === 'QUEUED' || run.status === 'RUNNING')
 }
 
-type EntryState = 'run' | 'disabled' | 'waiting' | 'holding' | 'missing'
+type EntryState = 'run' | 'disabled' | 'offday' | 'waiting' | 'holding' | 'missing'
+
+// ISO weekday (1 = Monday) of the overview's day.
+const todayWeekday = computed(() => {
+  if (!overview.value) return 0
+  const weekday = new Date(`${today.value}T12:00:00`).getDay()
+  return weekday === 0 ? 7 : weekday
+})
+
+function entryTime(entry: OperationScheduleEntry) {
+  return entry.weekday ? `${weekdayLabels[entry.weekday]} ${entry.time}` : entry.time
+}
 
 function entryState(entry: OperationScheduleEntry): EntryState {
   if (todaysLatestRun(entry)) return 'run'
   if (!entry.enabled) return 'disabled'
+  if (entry.weekday && entry.weekday !== todayWeekday.value) return 'offday'
   if (entry.time > nowClock.value) return 'waiting'
   const deadline = overview.value?.digest_deadline
   if (entry.group === 'notification' && deadline && nowClock.value < deadline) return 'holding'
@@ -74,7 +87,7 @@ function entryState(entry: OperationScheduleEntry): EntryState {
 const timeline = computed(() => (overview.value?.schedule || []).map((entry) => ({ entry, state: entryState(entry), run: todaysLatestRun(entry) })))
 
 const tonight = computed(() => {
-  const items = timeline.value.filter((item) => item.entry.enabled)
+  const items = timeline.value.filter((item) => item.entry.enabled && item.state !== 'offday')
   return {
     total: items.length,
     done: items.filter((item) => item.run && ['SUCCEEDED', 'SKIPPED'].includes(item.run.status)).length,
@@ -253,13 +266,14 @@ onBeforeUnmount(() => {
           </header>
           <ol class="ops-timeline" data-testid="ops-timeline">
             <li v-for="item in timeline" :key="item.entry.key" class="ops-step" :class="`is-${item.state}`">
-              <span class="ops-time">{{ item.entry.time }}</span>
+              <span class="ops-time">{{ entryTime(item.entry) }}</span>
               <div class="ops-step-body">
                 <h3>
                   {{ item.entry.label }}
                   <span class="ops-group">{{ groupLabels[item.entry.group] }}</span>
                   <StatusBadge v-if="item.run" :status="item.run.status" />
                   <span v-else-if="item.state === 'disabled'" class="ops-chip">未启用</span>
+                  <span v-else-if="item.state === 'offday'" class="ops-chip">今天不跑</span>
                   <span v-else-if="item.state === 'waiting'" class="ops-chip">等待启动</span>
                   <span v-else-if="item.state === 'holding'" class="ops-chip">等入库完成</span>
                   <span v-else class="ops-chip is-bad">今天没有启动</span>
@@ -320,7 +334,7 @@ onBeforeUnmount(() => {
               <thead><tr><th>任务</th><th v-for="day in dayColumns" :key="day">{{ day.slice(5) }}</th></tr></thead>
               <tbody>
                 <tr v-for="entry in overview.schedule" :key="entry.key">
-                  <td><strong>{{ entry.label }}</strong><br /><small class="muted">{{ entry.time }}</small></td>
+                  <td><strong>{{ entry.label }}</strong><br /><small class="muted">{{ entryTime(entry) }}</small></td>
                   <td v-for="day in dayColumns" :key="day">
                     <span
                       class="ops-cell"

@@ -97,6 +97,7 @@ func (s *OperationAlertService) Check(ctx context.Context, cfg *config.Config) e
 	alerts = append(alerts, supplementErrorAlerts(runs, now)...)
 	alerts = append(alerts, missingTaskAlerts(cfg, runs, now)...)
 	alerts = append(alerts, digestDeadlineAlerts(cfg, runs, now)...)
+	alerts = append(alerts, bloggerPoolAlerts(runs, now)...)
 	var problems []error
 	if found, err := s.evaluationAlerts(ctx, now); err != nil {
 		problems = append(problems, err)
@@ -241,7 +242,7 @@ func missingTaskAlerts(cfg *config.Config, runs []db_model.ScheduledTaskRun, now
 	}
 	var alerts []operationAlert
 	for _, task := range operationTasks {
-		schedule := task.schedule(cfg)
+		schedule := task.scheduledOn(cfg, now)
 		if !schedule.Enabled || !task.active(cfg) || seen[task.taskType] {
 			continue
 		}

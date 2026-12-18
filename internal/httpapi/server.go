@@ -50,6 +50,7 @@ type Server struct {
 	operations         operationsService
 	signals            signalService
 	bloggerReports     bloggerReportService
+	bloggerPool        bloggerPoolService
 	targetGovernance   targetGovernanceService
 	db                 *gorm.DB
 	runtime            *config.Runtime
@@ -120,6 +121,7 @@ func NewServer(
 	signals signalService,
 	bloggerReports bloggerReportService,
 	targetGovernance targetGovernanceService,
+	bloggerPool bloggerPoolService,
 	reloader ConfigReloader,
 	logger *slog.Logger,
 ) *Server {
@@ -145,6 +147,7 @@ func NewServer(
 		operations:         operations,
 		signals:            signals,
 		bloggerReports:     bloggerReports,
+		bloggerPool:        bloggerPool,
 		targetGovernance:   targetGovernance,
 		reloader:           reloader,
 		logger:             logger,
@@ -202,6 +205,12 @@ func (s *Server) Router() http.Handler {
 		r.Get("/sentiment/crowding", s.handleSentimentCrowding)
 		r.Get("/admin/blogger-report", s.handleBloggerReport)
 		r.Post("/admin/blogger-report/blacklist", s.handleBloggerBlacklist)
+		r.Get("/admin/blogger-pool", s.handleBloggerPool)
+		r.Get("/admin/blogger-pool/accounts/{id}", s.handleBloggerPoolAccount)
+		r.Post("/admin/blogger-pool/sync", s.handleBloggerPoolSync)
+		r.Post("/admin/blogger-pool/candidates", s.handleBloggerPoolCandidates)
+		r.Post("/admin/blogger-pool/actions", s.handleBloggerPoolActions)
+		r.Post("/admin/blogger-pool/runs/{kind}", s.handleBloggerPoolRun)
 		r.Get("/admin/target-governance", s.handleTargetGovernance)
 		r.Get("/admin/target-governance/securities", s.handleTargetGovernanceSearch)
 		r.Post("/admin/target-governance/decisions", s.handleTargetGovernanceDecisions)

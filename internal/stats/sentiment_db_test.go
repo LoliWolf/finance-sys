@@ -61,7 +61,7 @@ func TestSentimentHeatComparesTheCrowdWithItsBaseline(t *testing.T) {
 	// Blogger 11's travel post came through the THS desk.
 	travel := 0
 	require.NoError(t, s.db.Raw(`SELECT id FROM recommendation_events WHERE blogger_id = 11 AND symbol = '600004.SH'`).Scan(&travel).Error)
-	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions VALUES(1,3,?)`, travel).Error)
+	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions(id, source_type, document_id) VALUES(1,3,?)`, travel).Error)
 
 	report, err := s.SentimentHeat(context.Background(), SentimentFilter{Date: day("2026-12-11"), LookbackDays: 3, BaselineDays: 4})
 	require.NoError(t, err)

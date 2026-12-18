@@ -29,8 +29,12 @@ type Filter struct {
 	// Source keeps recommendations whose source document came from one
 	// ingestion source (see metricSources); empty keeps all.
 	Source string
-	Limit  int
-	Offset int
+	// PushEligibleOnly leaves out posts of blogger pool accounts that the
+	// digests do not count yet (candidates, trials); the top-blogger digest
+	// ranks with it.
+	PushEligibleOnly bool
+	Limit            int
+	Offset           int
 }
 
 type DocumentReportListFilter struct {
