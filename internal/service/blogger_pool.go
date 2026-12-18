@@ -407,7 +407,8 @@ func (s *BloggerPoolService) syncSource(ctx context.Context, cfg *config.Config,
 		model.Status, model.StatusReason = string(domain.BloggerPoolStatusBlacklisted), truncateRunes("订阅台黑名单："+entry.Reason, maxPoolReasonRunes)
 		model.Origin = domain.BloggerPoolOriginManual
 		if first {
-			model.Origin = domain.BloggerPoolOriginLegacy
+			// Their past posts counted for the digests like every legacy account's.
+			model.Origin, model.PushEligibleFrom = domain.BloggerPoolOriginLegacy, poolTime(stats.PoolLegacyEligibleFrom)
 			imports = append(imports, model)
 			continue
 		}
