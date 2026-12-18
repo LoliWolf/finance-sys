@@ -229,13 +229,14 @@ func conflictError(err error) error {
 	return err
 }
 
-// Subscribe subscribes the account. With ackBaseline the desk ACKs the posts
-// of its first sync, so they never reach the ingestion runs.
+// Subscribe subscribes the account for the blogger pool, which the desk
+// records as origin "pool". With ackBaseline the desk ACKs the posts of its
+// first sync, so they never reach the ingestion runs.
 func (c *Client) Subscribe(ctx context.Context, userID int64, ackBaseline bool) (Subscription, error) {
 	var response struct {
 		Subscription *Subscription `json:"subscription"`
 	}
-	body := map[string]any{"user_id": userID, "ack_baseline": ackBaseline}
+	body := map[string]any{"user_id": userID, "ack_baseline": ackBaseline, "origin": "pool"}
 	if err := c.do(ctx, http.MethodPost, "/api/subscriptions", nil, body, &response); err != nil {
 		return Subscription{}, conflictError(err)
 	}

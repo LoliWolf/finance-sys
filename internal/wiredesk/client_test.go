@@ -126,7 +126,7 @@ func TestNewValidatesConfig(t *testing.T) {
 	require.ErrorContains(t, err, "ths desk request_timeout_ms")
 }
 
-func TestSubscribeAcksTheBaselineAndClassifiesConflicts(t *testing.T) {
+func TestSubscribeMarksThePoolAcksTheBaselineAndClassifiesConflicts(t *testing.T) {
 	answers := map[int64]string{
 		7: `{"subscription":{"id":70,"user_id":7,"screen_name":"新人","enabled":true,"followers_count":321,"baseline_done":false,"created_at":"2026-12-19T10:00:00+08:00"}}`,
 		8: `{"error":"该用户在黑名单中，不能订阅","blacklisted":true}`,
@@ -136,11 +136,15 @@ func TestSubscribeAcksTheBaselineAndClassifiesConflicts(t *testing.T) {
 		require.Equal(t, http.MethodPost, r.Method)
 		require.Equal(t, "/api/subscriptions", r.URL.Path)
 		var body struct {
-			UserID      int64 `json:"user_id"`
-			AckBaseline bool  `json:"ack_baseline"`
+			UserID      int64  `json:"user_id"`
+			AckBaseline bool   `json:"ack_baseline"`
+			Origin      string `json:"origin"`
 		}
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		require.NoError(t, decoder.Decode(&body))
 		require.True(t, body.AckBaseline)
+		require.Equal(t, "pool", body.Origin)
 		if body.UserID != 7 {
 			w.WriteHeader(http.StatusConflict)
 		}
