@@ -163,7 +163,7 @@ func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
 	require.False(t, preview.Sent)
 	require.Len(t, preview.Items, 2)
 	require.Empty(t, publisher.messages, "a dry run never publishes")
-	require.Equal(t, stats.Filter{WindowDays: 5, DateFrom: fakeStats.rankingFilter.DateFrom, DateTo: fakeStats.rankingFilter.DateTo, Direction: "LONG", MinSampleCount: 1, MinArticleCount: 3, Sort: "article_win_rate_lower", Limit: 3}, fakeStats.rankingFilter)
+	require.Equal(t, stats.Filter{WindowDays: 5, DateFrom: fakeStats.rankingFilter.DateFrom, DateTo: fakeStats.rankingFilter.DateTo, Direction: "LONG", MinSampleCount: 1, MinArticleCount: 3, Sort: "article_win_rate_lower", Limit: 3, PushEligibleOnly: true}, fakeStats.rankingFilter, "trial accounts stay out of the ranking")
 	require.Equal(t, "2026-11-01", fakeStats.rankingFilter.DateFrom.Format(time.DateOnly), "30 days including today")
 
 	result, err := service.Run(context.Background(), NotificationKindTopBlogger, false)

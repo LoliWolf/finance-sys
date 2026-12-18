@@ -19,6 +19,7 @@ type Config struct {
 	Evaluation              EvaluationConfig        `json:"evaluation"`
 	Scheduler               SchedulerConfig         `json:"scheduler"`
 	Notifications           NotificationsConfig     `json:"notifications"`
+	BloggerPool             BloggerPoolConfig       `json:"blogger_pool"`
 	Trading                 TradingConfig           `json:"trading"`
 	Rules                   RulesConfig             `json:"rules"`
 }
@@ -382,12 +383,112 @@ type SchedulerConfig struct {
 	// of the day's document ingestion runs is still queued or running, but
 	// never past this time.
 	NotificationIngestionDeadline DailyTaskScheduleConfig `json:"notification_ingestion_deadline"`
+	// The blogger pool tasks run in the daytime, clear of the night's
+	// ingestion. Discovery and the review run weekly.
+	BloggerPoolDiscovery WeeklyTaskScheduleConfig `json:"blogger_pool_discovery"`
+	BloggerPoolAdmission DailyTaskScheduleConfig  `json:"blogger_pool_admission"`
+	BloggerPoolTrial     DailyTaskScheduleConfig  `json:"blogger_pool_trial"`
+	BloggerPoolReview    WeeklyTaskScheduleConfig `json:"blogger_pool_review"`
 }
 
 type DailyTaskScheduleConfig struct {
 	Enabled bool `json:"enabled"`
 	Hour    int  `json:"hour"`
 	Minute  int  `json:"minute"`
+}
+
+// WeeklyTaskScheduleConfig runs a task once a week; Weekday counts from
+// 1 = Monday to 7 = Sunday.
+type WeeklyTaskScheduleConfig struct {
+	Enabled bool `json:"enabled"`
+	Weekday int  `json:"weekday"`
+	Hour    int  `json:"hour"`
+	Minute  int  `json:"minute"`
+}
+
+// BloggerPoolConfig steers the blogger pool of the three desks: admission of
+// candidates on sample posts, a trial before an account counts for the
+// digests, and a weekly review that only proposes removals.
+type BloggerPoolConfig struct {
+	Enabled bool `json:"enabled"`
+	// WindowDays is the evaluation window whose READY outcomes count (5 for
+	// the 5-day article win rate the digests rank by).
+	WindowDays int `json:"window_days"`
+	// TargetEnabled is the number of enabled subscriptions each desk should
+	// keep ("ths", "eastmoney", "xueqiu"); 0 or absent means no target.
+	TargetEnabled map[string]int `json:"target_enabled"`
+	// TargetTolerance is the share around the target still on target: below
+	// it the desk alerts and discovers more, above it discovery pauses.
+	TargetTolerance float64 `json:"target_tolerance"`
+	// ReportShareMinLabelled is how many labelled recommendations the
+	// research-repost (REPORT share) rules need before they apply.
+	ReportShareMinLabelled int                        `json:"report_share_min_labelled"`
+	Admission              BloggerPoolAdmissionConfig `json:"admission"`
+	Trial                  BloggerPoolTrialConfig     `json:"trial"`
+	Review                 BloggerPoolReviewConfig    `json:"review"`
+	Discovery              BloggerPoolDiscoveryConfig `json:"discovery"`
+}
+
+// BloggerPoolAdmissionConfig: a candidate needs MinFollowers followers and,
+// among its SampleArticles newest original posts of the last
+// SampleLookbackDays days, one post the extraction resolves to a target.
+type BloggerPoolAdmissionConfig struct {
+	MinFollowers       int `json:"min_followers"`
+	SampleLookbackDays int `json:"sample_lookback_days"`
+	SampleArticles     int `json:"sample_articles"`
+	// DailyLimitPerSource and WeeklyLimitPerSource bound the candidates
+	// verified per desk.
+	DailyLimitPerSource  int `json:"daily_limit_per_source"`
+	WeeklyLimitPerSource int `json:"weekly_limit_per_source"`
+	// Concurrency is how many sample posts are analysed at once, inside the
+	// global LLM limit.
+	Concurrency int `json:"concurrency"`
+	// BaselineWaitSeconds is how long one run waits for a new subscription's
+	// first sync before leaving the candidate for the next run.
+	BaselineWaitSeconds int `json:"baseline_wait_seconds"`
+	// RejectCooldownDays keeps a rejected account from being checked again.
+	RejectCooldownDays int `json:"reject_cooldown_days"`
+}
+
+// BloggerPoolTrialConfig: after Days, a trial account is promoted when it
+// had MinRecommendedDocs articles with recommendations, research reposts
+// (participation REPORT) below MaxReportShare of its labelled ones, and - once
+// it has MinEvaluatedArticles evaluated articles - an article win rate whose
+// upper bound reaches the pool median. Otherwise it is unsubscribed.
+type BloggerPoolTrialConfig struct {
+	Days                 int     `json:"days"`
+	MinRecommendedDocs   int     `json:"min_recommended_docs"`
+	MaxReportShare       float64 `json:"max_report_share"`
+	MinEvaluatedArticles int     `json:"min_evaluated_articles"`
+}
+
+// BloggerPoolReviewConfig drives the weekly review of active accounts over
+// the last LookbackDays days. It only proposes: no new article for
+// InactiveDays (unsubscribe), NeverRecommendedMinAnalyzed analysed articles
+// without a recommendation (blacklist), PoorMinEvaluatedArticles evaluated
+// articles whose win-rate upper bound stays below the pool median
+// (unsubscribe); a REPORT share from ReportShareNote only tags the account.
+// A dismissed proposal stays quiet for SnoozeDays.
+type BloggerPoolReviewConfig struct {
+	LookbackDays                int     `json:"lookback_days"`
+	InactiveDays                int     `json:"inactive_days"`
+	NeverRecommendedMinAnalyzed int     `json:"never_recommended_min_analyzed"`
+	PoorMinEvaluatedArticles    int     `json:"poor_min_evaluated_articles"`
+	ReportShareNote             float64 `json:"report_share_note"`
+	SnoozeDays                  int     `json:"snooze_days"`
+}
+
+// BloggerPoolDiscoveryConfig asks the listed desks ("ths", "eastmoney",
+// "xueqiu") for candidates once a week. A desk discovery run makes at most
+// MaxRequests platform requests; at most MaxCandidatesPerSource candidates
+// per desk join the admission queue each week, doubled while a desk is
+// below its target.
+type BloggerPoolDiscoveryConfig struct {
+	Sources                []string `json:"sources"`
+	MaxRequests            int      `json:"max_requests"`
+	MaxCandidatesPerSource int      `json:"max_candidates_per_source"`
+	// RunTimeoutMinutes bounds how long the task waits for the desk runs.
+	RunTimeoutMinutes int `json:"run_timeout_minutes"`
 }
 
 // NotificationsConfig pushes research digests to the self-hosted ntfy topic.

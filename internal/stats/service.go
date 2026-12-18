@@ -697,6 +697,17 @@ func (s *Service) metricRows(ctx context.Context, filter Filter) ([]metricRow, e
 		Joins("JOIN bloggers AS b ON b.id = m.blogger_id").
 		Joins("LEFT JOIN recommendation_events AS re ON re.id = m.recommendation_event_id")
 	tx = applyMetricFilters(tx, filter)
+	if filter.PushEligibleOnly {
+		var since time.Time
+		if filter.DateFrom != nil {
+			since = filter.DateFrom.AddDate(0, 0, -1)
+		}
+		heldOut, err := s.heldOutPoolDocuments(ctx, since)
+		if err != nil {
+			return nil, err
+		}
+		tx = excludeHeldOut(tx, heldOut)
+	}
 	if err := tx.Scan(&rows).Error; err != nil {
 		return nil, err
 	}

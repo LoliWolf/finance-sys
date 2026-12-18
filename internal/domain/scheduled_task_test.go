@@ -40,3 +40,20 @@ func TestHKDailySyncTaskTypeIsStable(t *testing.T) {
 		t.Fatal("HK daily sync task type must be 17 / HK_DAILY_SYNC")
 	}
 }
+
+func TestBloggerPoolTaskTypesAreStable(t *testing.T) {
+	for value, want := range map[ScheduledTaskType]string{
+		18: "BLOGGER_POOL_DISCOVERY",
+		19: "BLOGGER_POOL_ADMISSION",
+		20: "BLOGGER_POOL_TRIAL",
+		21: "BLOGGER_POOL_REVIEW",
+	} {
+		if !value.Valid() || value.String() != want {
+			t.Fatalf("task type %d must be valid %s, got %s", value, want, value.String())
+		}
+	}
+	if ScheduledTaskTypeBloggerPoolDiscovery != 18 || ScheduledTaskTypeBloggerPoolAdmission != 19 ||
+		ScheduledTaskTypeBloggerPoolTrial != 20 || ScheduledTaskTypeBloggerPoolReview != 21 {
+		t.Fatal("blogger pool task types must stay 18-21")
+	}
+}

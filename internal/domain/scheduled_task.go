@@ -28,6 +28,18 @@ const (
 	// ScheduledTaskTypeHKDailySync stores the HK sessions since the last sync
 	// for every recommended HK stock, plus the HK benchmark.
 	ScheduledTaskTypeHKDailySync ScheduledTaskType = 17
+	// ScheduledTaskTypeBloggerPoolDiscovery asks the desks for new candidate
+	// accounts and queues them for admission (weekly).
+	ScheduledTaskTypeBloggerPoolDiscovery ScheduledTaskType = 18
+	// ScheduledTaskTypeBloggerPoolAdmission samples candidates' recent posts
+	// and admits them to a trial or rejects them (daily).
+	ScheduledTaskTypeBloggerPoolAdmission ScheduledTaskType = 19
+	// ScheduledTaskTypeBloggerPoolTrial evaluates trial accounts and promotes
+	// or drops those whose trial ended (daily).
+	ScheduledTaskTypeBloggerPoolTrial ScheduledTaskType = 20
+	// ScheduledTaskTypeBloggerPoolReview reviews every active account and
+	// raises removal proposals for an operator (weekly).
+	ScheduledTaskTypeBloggerPoolReview ScheduledTaskType = 21
 )
 
 func (t ScheduledTaskType) Valid() bool {
@@ -38,6 +50,8 @@ func (t ScheduledTaskType) Valid() bool {
 	case ScheduledTaskTypeTradingPreflight, ScheduledTaskTypeTradingCancelOpen, ScheduledTaskTypeXueqiuDocuments, ScheduledTaskTypeTHSDocuments, ScheduledTaskTypeEastmoneyDocuments:
 		return true
 	case ScheduledTaskTypeConsensusNotification, ScheduledTaskTypeTopBloggerNotification, ScheduledTaskTypeTargetSupplement, ScheduledTaskTypeHKDailySync:
+		return true
+	case ScheduledTaskTypeBloggerPoolDiscovery, ScheduledTaskTypeBloggerPoolAdmission, ScheduledTaskTypeBloggerPoolTrial, ScheduledTaskTypeBloggerPoolReview:
 		return true
 	default:
 		return false
@@ -80,6 +94,14 @@ func (t ScheduledTaskType) String() string {
 		return "TARGET_SUPPLEMENT"
 	case ScheduledTaskTypeHKDailySync:
 		return "HK_DAILY_SYNC"
+	case ScheduledTaskTypeBloggerPoolDiscovery:
+		return "BLOGGER_POOL_DISCOVERY"
+	case ScheduledTaskTypeBloggerPoolAdmission:
+		return "BLOGGER_POOL_ADMISSION"
+	case ScheduledTaskTypeBloggerPoolTrial:
+		return "BLOGGER_POOL_TRIAL"
+	case ScheduledTaskTypeBloggerPoolReview:
+		return "BLOGGER_POOL_REVIEW"
 	default:
 		return "UNKNOWN_" + strconv.FormatUint(uint64(t), 10)
 	}

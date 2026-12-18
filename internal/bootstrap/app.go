@@ -147,6 +147,18 @@ func Build(ctx context.Context) (*App, error) {
 		_ = dbConnectionClose(db)
 		return nil, err
 	}
+	bloggerPoolService := service.NewBloggerPoolService(db, runtime, statsService, documentService, bloggerReportService, scheduledTasks, logger)
+	for taskType, handler := range map[domain.ScheduledTaskType]service.ScheduledTaskHandler{
+		domain.ScheduledTaskTypeBloggerPoolDiscovery: bloggerPoolService.HandleDiscoveryTask,
+		domain.ScheduledTaskTypeBloggerPoolAdmission: bloggerPoolService.HandleAdmissionTask,
+		domain.ScheduledTaskTypeBloggerPoolTrial:     bloggerPoolService.HandleTrialTask,
+		domain.ScheduledTaskTypeBloggerPoolReview:    bloggerPoolService.HandleReviewTask,
+	} {
+		if err := scheduledTasks.RegisterHandler(taskType, handler); err != nil {
+			_ = dbConnectionClose(db)
+			return nil, err
+		}
+	}
 	operationsProbe := service.NewOperationsProbe()
 	operationAlerts := service.NewOperationAlertService(db, scheduledTasks, operationsProbe, ntfyClient, logger)
 	automaticScheduler, err := service.NewAutomaticScheduler(scheduledTasks, marketDataService, evaluationService, externalDocuments, notificationService, operationAlerts, tradingService, runtime, logger)
@@ -163,7 +175,7 @@ func Build(ctx context.Context) (*App, error) {
 		reloader = nacoscfg.NewReloader(loader, runtime, db, logger)
 	}
 
-	httpServer := httpapi.NewServer(db, runtime, documentService, securityService, marketDataService, evaluationService, statsService, tradingService, automaticScheduler, automaticScheduler, operationsService, signalService, bloggerReportService, targetGovernanceService, reloader, logger)
+	httpServer := httpapi.NewServer(db, runtime, documentService, securityService, marketDataService, evaluationService, statsService, tradingService, automaticScheduler, automaticScheduler, operationsService, signalService, bloggerReportService, targetGovernanceService, bloggerPoolService, reloader, logger)
 	logger.Info("bootstrap build completed")
 	return &App{
 		Runtime:           runtime,

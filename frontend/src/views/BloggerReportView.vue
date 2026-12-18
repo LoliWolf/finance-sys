@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { Ban, ExternalLink, RefreshCw, Search, UserX } from 'lucide-vue-next'
 import { api } from '../api/client'
 import type { BloggerBlacklistResponse, BloggerCategory, BloggerReport, BloggerReportRow, BloggerReportSource } from '../api/types'
+import BloggerPoolPanel from '../components/BloggerPoolPanel.vue'
 import MetricCard from '../components/MetricCard.vue'
 import PageHeader from '../components/PageHeader.vue'
 import StatePanel from '../components/StatePanel.vue'
@@ -44,7 +45,22 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+// The pool tab is linkable as ?tab=pool (the pool alerts point there); the
+// report reads all three desks, so it only loads once its tab is opened.
+type Tab = 'report' | 'pool'
+const tab = ref<Tab>(new URLSearchParams(window.location.search).get('tab') === 'pool' ? 'pool' : 'report')
+function openTab(next: Tab) {
+  tab.value = next
+  const url = new URL(window.location.href)
+  if (next === 'pool') url.searchParams.set('tab', 'pool')
+  else url.searchParams.delete('tab')
+  window.history.replaceState(window.history.state, '', url)
+  if (next === 'report' && !report.value && !loading.value) void load()
+}
+onMounted(() => {
+  if (tab.value === 'report') void load()
+  else loading.value = false
+})
 
 const filtered = computed(() => {
   const text = keyword.value.trim().toLowerCase()
@@ -124,13 +140,22 @@ async function blacklist() {
   <div>
     <PageHeader
       eyebrow="Blogger roster"
-      title="哪些博主一直写不出能追踪的推荐？"
-      description="按来源 + 平台账号统计每位博主在 FinanceSys 里的文章产出。“从未出推荐”与 12-12 报告同一口径：有已分析完成的文章，但没有任何文章产生候选计划或推荐事件。OpenList 作者只统计、不能拉黑。"
+      :title="tab === 'pool' ? '博主池：谁该进来，谁该出去？' : '哪些博主一直写不出能追踪的推荐？'"
+      :description="tab === 'pool'
+        ? '候选先抽样准入，再试用一段时间，期满自动转正或退订；存量账号每周复审，只给淘汰建议。订阅和黑名单仍以三个订阅台为准。'
+        : '按来源 + 平台账号统计每位博主在 FinanceSys 里的文章产出。“从未出推荐”与 12-12 报告同一口径：有已分析完成的文章，但没有任何文章产生候选计划或推荐事件。OpenList 作者只统计、不能拉黑。'"
     >
       <template #actions>
-        <button class="button" type="button" :disabled="loading" @click="load"><RefreshCw :size="16" :class="{ spin: loading }" />刷新</button>
+        <div class="segmented" role="tablist" aria-label="博主报表或博主池">
+          <button type="button" role="tab" :class="{ active: tab === 'report' }" :aria-selected="tab === 'report'" data-testid="tab-report" @click="openTab('report')">博主报表</button>
+          <button type="button" role="tab" :class="{ active: tab === 'pool' }" :aria-selected="tab === 'pool'" data-testid="tab-pool" @click="openTab('pool')">博主池</button>
+        </div>
+        <button v-if="tab === 'report'" class="button" type="button" :disabled="loading" @click="load"><RefreshCw :size="16" :class="{ spin: loading }" />刷新</button>
       </template>
     </PageHeader>
+
+    <BloggerPoolPanel v-if="tab === 'pool'" />
+    <template v-else>
 
     <p v-if="error" class="error-banner">{{ error }}</p>
     <template v-if="report">
@@ -229,5 +254,6 @@ async function blacklist() {
       </article>
     </template>
     <StatePanel v-else-if="!error" :loading="loading" />
+    </template>
   </div>
 </template>

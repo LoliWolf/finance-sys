@@ -258,11 +258,13 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 	today := calendarDate(now)
 	// Only articles dated in the last RankingLookbackDays days, today included,
 	// count. Ranked by the lower bound of the article win rate, so many
-	// winning articles beat a few: one bulk post counts as one article.
+	// winning articles beat a few: one bulk post counts as one article. Posts
+	// of blogger pool accounts still on trial do not count.
 	rankingFrom := today.AddDate(0, 0, -(top.RankingLookbackDays - 1))
 	ranking, err := s.stats.BloggerRankings(ctx, stats.Filter{
 		WindowDays: top.WindowDays, DateFrom: &rankingFrom, DateTo: &today, Direction: "LONG",
 		MinSampleCount: top.MinSampleCount, MinArticleCount: top.MinArticleCount, Sort: "article_win_rate_lower", Limit: top.TopN,
+		PushEligibleOnly: true,
 	})
 	if err != nil {
 		return nil, err

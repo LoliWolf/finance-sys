@@ -137,7 +137,7 @@ func (s *AutomaticScheduler) Run(ctx context.Context) {
 		return
 	}
 	var lanes sync.WaitGroup
-	for _, lane := range []string{"enqueue", "general", "trading", "xueqiu", "ths", "eastmoney", "notify", "supplement"} {
+	for _, lane := range []string{"enqueue", "general", "trading", "xueqiu", "ths", "eastmoney", "notify", "supplement", "pool"} {
 		lanes.Add(1)
 		go func(lane string) { defer lanes.Done(); s.runLane(ctx, lane) }(lane)
 	}
@@ -212,6 +212,12 @@ func (s *AutomaticScheduler) runLane(ctx context.Context, lane string) {
 				// Target supplements run model analyses for an hour or more.
 				if lane == "supplement" {
 					types = []domain.ScheduledTaskType{domain.ScheduledTaskTypeTargetSupplement}
+				}
+				// The blogger pool tasks share state, so one lane runs them
+				// one at a time; admission waits for desks and model calls.
+				if lane == "pool" {
+					types = []domain.ScheduledTaskType{domain.ScheduledTaskTypeBloggerPoolDiscovery, domain.ScheduledTaskTypeBloggerPoolAdmission,
+						domain.ScheduledTaskTypeBloggerPoolTrial, domain.ScheduledTaskTypeBloggerPoolReview}
 				}
 				for n := 0; n < maxScheduledTasksPerTick; n++ {
 					var claimed bool
@@ -396,6 +402,10 @@ func (s *AutomaticScheduler) enqueueDueTasks(ctx context.Context, cfg *config.Co
 		}
 	}
 
+	if err := s.enqueueBloggerPoolTasks(ctx, cfg, now); err != nil {
+		return err
+	}
+
 	// Digests catch up later the same day after a restart; the delivery ledger
 	// keeps a late run from repeating anything.
 	holdChecked, holdDigests := false, false
@@ -485,6 +495,59 @@ func (s *AutomaticScheduler) enqueueDueTasks(ctx context.Context, cfg *config.Co
 func dailyScheduledAt(now time.Time, hour int, minute int) time.Time {
 	year, month, day := now.Date()
 	return time.Date(year, month, day, hour, minute, 0, 0, now.Location())
+}
+
+// weeklyScheduledAt is the start in now's ISO week (Monday first) on the
+// weekday (1 = Monday) at the time.
+func weeklyScheduledAt(now time.Time, weekday int, hour int, minute int) time.Time {
+	day := dailyScheduledAt(now, hour, minute)
+	return day.AddDate(0, 0, weekday-isoWeekday(now))
+}
+
+// enqueueBloggerPoolTasks queues the pool's daily tasks once their time has
+// passed today, and the weekly ones within a day of their start, so a
+// restart catches up without running a missed week at night.
+func (s *AutomaticScheduler) enqueueBloggerPoolTasks(ctx context.Context, cfg *config.Config, now time.Time) error {
+	if !cfg.BloggerPool.Enabled {
+		return nil
+	}
+	for _, daily := range []struct {
+		taskType domain.ScheduledTaskType
+		schedule config.DailyTaskScheduleConfig
+	}{
+		{domain.ScheduledTaskTypeBloggerPoolAdmission, cfg.Scheduler.BloggerPoolAdmission},
+		{domain.ScheduledTaskTypeBloggerPoolTrial, cfg.Scheduler.BloggerPoolTrial},
+	} {
+		if !daily.schedule.Enabled {
+			continue
+		}
+		scheduledAt := dailyScheduledAt(now, daily.schedule.Hour, daily.schedule.Minute)
+		if now.Before(scheduledAt) {
+			continue
+		}
+		if _, _, err := s.tasks.Enqueue(ctx, daily.taskType, scheduledAt.Format(time.DateOnly), scheduledAt, PoolTaskInput{}); err != nil {
+			return fmt.Errorf("enqueue %s task: %w", daily.taskType, err)
+		}
+	}
+	for _, weekly := range []struct {
+		taskType domain.ScheduledTaskType
+		schedule config.WeeklyTaskScheduleConfig
+	}{
+		{domain.ScheduledTaskTypeBloggerPoolDiscovery, cfg.Scheduler.BloggerPoolDiscovery},
+		{domain.ScheduledTaskTypeBloggerPoolReview, cfg.Scheduler.BloggerPoolReview},
+	} {
+		if !weekly.schedule.Enabled {
+			continue
+		}
+		scheduledAt := weeklyScheduledAt(now, weekly.schedule.Weekday, weekly.schedule.Hour, weekly.schedule.Minute)
+		if now.Before(scheduledAt) || !now.Before(scheduledAt.Add(24*time.Hour)) {
+			continue
+		}
+		if _, _, err := s.tasks.Enqueue(ctx, weekly.taskType, scheduledAt.Format(time.DateOnly), scheduledAt, PoolTaskInput{}); err != nil {
+			return fmt.Errorf("enqueue %s task: %w", weekly.taskType, err)
+		}
+	}
+	return nil
 }
 
 // holdDigestsForIngestion keeps the morning digests waiting while any of
@@ -730,6 +793,10 @@ var rerunnableTaskTypes = map[domain.ScheduledTaskType]bool{
 	domain.ScheduledTaskTypeConsensusNotification:  true,
 	domain.ScheduledTaskTypeTopBloggerNotification: true,
 	domain.ScheduledTaskTypeHKDailySync:            true,
+	domain.ScheduledTaskTypeBloggerPoolDiscovery:   true,
+	domain.ScheduledTaskTypeBloggerPoolAdmission:   true,
+	domain.ScheduledTaskTypeBloggerPoolTrial:       true,
+	domain.ScheduledTaskTypeBloggerPoolReview:      true,
 }
 
 func (s *AutomaticScheduler) notificationHandler(kind string) ScheduledTaskHandler {

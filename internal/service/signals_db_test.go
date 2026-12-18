@@ -57,7 +57,8 @@ func signalServiceFixture(t *testing.T) (*SignalService, *gorm.DB, *time.Time) {
 			status TEXT NOT NULL DEFAULT 'QUEUED', scheduled_at DATETIME NOT NULL, input_json BLOB NOT NULL, output_json BLOB, error_message TEXT NOT NULL DEFAULT '',
 			worker_id TEXT NOT NULL DEFAULT '', attempt_count INTEGER NOT NULL DEFAULT 0, started_at DATETIME, finished_at DATETIME, config_version INTEGER NOT NULL,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(task_type, task_key))`,
-		`CREATE TABLE external_document_ingestions(id INTEGER PRIMARY KEY, source_type INTEGER, document_id INTEGER)`,
+		`CREATE TABLE external_document_ingestions(id INTEGER PRIMARY KEY, source_type INTEGER, document_id INTEGER, file_name TEXT NOT NULL DEFAULT '', article_date DATE)`,
+		`CREATE TABLE blogger_pool_accounts(id INTEGER PRIMARY KEY, source_type INTEGER, user_id INTEGER, push_eligible_from DATETIME)`,
 	} {
 		require.NoError(t, db.Exec(ddl).Error)
 	}

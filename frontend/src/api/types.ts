@@ -792,9 +792,11 @@ export interface OperationScheduleEntry {
   task_type: number
   key: string
   label: string
-  group: 'market' | 'ingestion' | 'notification'
+  group: 'market' | 'ingestion' | 'notification' | 'pool'
   enabled: boolean
   time: string
+  // Set for weekly tasks: 1 = Monday … 7 = Sunday.
+  weekday?: number
   rerunnable: boolean
 }
 
@@ -1315,6 +1317,182 @@ export interface BloggerBlacklistSourceResult {
 export interface BloggerBlacklistResponse {
   batch_id: string
   results: BloggerBlacklistSourceResult[]
+}
+
+export type PoolSource = 'ths' | 'eastmoney' | 'xueqiu'
+export type PoolStatus = 'CANDIDATE' | 'VERIFYING' | 'TRIAL' | 'ACTIVE' | 'REJECTED' | 'DROPPED' | 'UNSUBSCRIBED' | 'BLACKLISTED'
+export type PoolAction = 'confirm' | 'dismiss' | 'promote' | 'retrial' | 'drop' | 'unsubscribe' | 'reject' | 'requeue'
+export type PoolRunKind = 'discovery' | 'admission' | 'trial' | 'review'
+
+export interface PoolRuleHit {
+  rule: string
+  action: string
+  reason: string
+}
+
+export interface PoolEvaluation {
+  id: number
+  kind: 'TRIAL' | 'REVIEW'
+  window_from: string
+  window_to: string
+  docs: number
+  analyzed_docs: number
+  recommended_docs: number
+  event_count: number
+  labelled_events: number
+  report_events: number
+  evaluated_articles: number
+  article_wins: number
+  win_rate: number | null
+  win_rate_lower: number | null
+  win_rate_upper: number | null
+  pool_median: number | null
+  avg_excess: number | null
+  report_share: number | null
+  last_article_date?: string
+  outcome: string
+  rules: PoolRuleHit[]
+  created_at: string
+}
+
+export interface PoolSampleTarget {
+  ts_code: string
+  name: string
+  asset_type: string
+  direction: string
+  participation_type?: string
+  evidence?: string
+}
+
+export interface PoolSample {
+  id: number
+  desk_article_id: number
+  status_id: number
+  title: string
+  url?: string
+  published_at: string | null
+  text_chars: number
+  outcome: 'RECOMMENDED' | 'NONE' | 'FAILED'
+  intent_count: number
+  target_count: number
+  targets: PoolSampleTarget[]
+  error?: string
+  model?: string
+  agent_version?: string
+  analyzed_at: string
+}
+
+// user_id is text: East Money ids exceed JavaScript's safe integers.
+export interface PoolAccount {
+  id: number
+  source: PoolSource
+  source_label: string
+  user_id: string
+  screen_name: string
+  followers_count: number | null
+  status: PoolStatus
+  status_reason?: string
+  status_changed_at: string
+  origin: 'LEGACY' | 'DISCOVERY' | 'MANUAL'
+  discovered_via?: string
+  subscribed_at?: string
+  candidate_at?: string
+  verified_at?: string
+  trial_started_at?: string
+  trial_ends_at?: string
+  promoted_at?: string
+  push_eligible: boolean
+  reject_until?: string
+  snoozed_until?: string
+  proposal_action?: 'UNSUBSCRIBE' | 'BLACKLIST'
+  proposal_rule?: string
+  proposal_reason?: string
+  proposed_at?: string
+  note_rule?: string
+  evaluation?: PoolEvaluation
+  samples?: PoolSample[]
+}
+
+export interface PoolDecision {
+  id: number
+  account_id: number
+  source: PoolSource
+  user_id: string
+  screen_name: string
+  account_status: PoolStatus
+  action: string
+  from_status: string
+  to_status: string
+  rule: string
+  reason: string
+  decided_by: string
+  desk_error?: string
+  created_at: string
+}
+
+export interface PoolSourceSummary {
+  source: PoolSource
+  label: string
+  counts: Partial<Record<PoolStatus, number>>
+  in_pool: number
+  target: number
+  below_target: boolean
+}
+
+export interface PoolRun {
+  id: number
+  kind: PoolRunKind
+  status: string
+  manual: boolean
+  scheduled_at: string
+  started_at?: string
+  finished_at?: string
+  error?: string
+  output?: Record<string, unknown>
+}
+
+export interface PoolWeeklySchedule { enabled: boolean; weekday: number; hour: number; minute: number }
+export interface PoolDailySchedule { enabled: boolean; hour: number; minute: number }
+
+export interface PoolSettings {
+  enabled: boolean
+  window_days: number
+  target_enabled: Partial<Record<PoolSource, number>>
+  target_tolerance: number
+  report_share_min_labelled: number
+  admission: { min_followers: number; sample_lookback_days: number; sample_articles: number; daily_limit_per_source: number; weekly_limit_per_source: number; reject_cooldown_days: number }
+  trial: { days: number; min_recommended_docs: number; max_report_share: number; min_evaluated_articles: number }
+  review: { lookback_days: number; inactive_days: number; never_recommended_min_analyzed: number; poor_min_evaluated_articles: number; report_share_note: number; snooze_days: number }
+  discovery: { sources: PoolSource[]; max_requests: number; max_candidates_per_source: number; run_timeout_minutes: number }
+}
+
+export interface PoolOverview {
+  generated_at: string
+  enabled: boolean
+  settings: PoolSettings
+  schedule: { discovery: PoolWeeklySchedule; admission: PoolDailySchedule; trial: PoolDailySchedule; review: PoolWeeklySchedule }
+  sources: PoolSourceSummary[]
+  proposals: PoolAccount[]
+  trials: PoolAccount[]
+  candidates: PoolAccount[]
+  recent: PoolAccount[]
+  notes: PoolAccount[]
+  decisions: PoolDecision[]
+  runs: PoolRun[]
+}
+
+export interface PoolActionResponse {
+  action: PoolAction
+  items: Array<{ account_id: number; source: PoolSource; user_id: string; screen_name: string; ok: boolean; status: PoolStatus; error?: string }>
+  blacklist?: BloggerBlacklistResponse
+}
+
+export interface PoolCandidateResponse {
+  items: Array<{ source: PoolSource; user_id: string; added: boolean; status: PoolStatus; message?: string }>
+}
+
+export interface PoolSyncResponse {
+  sources: Array<{ source: PoolSource; label: string; reachable: boolean; error?: string; enabled: number; imported: number; added: number; changed: number }>
 }
 
 export type TargetSuggestion = 'RESOLVABLE' | 'UNIQUE' | 'CANDIDATES' | 'NONE'

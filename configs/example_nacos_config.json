@@ -367,6 +367,28 @@
       "enabled": false,
       "hour": 9,
       "minute": 15
+    },
+    "blogger_pool_discovery": {
+      "enabled": false,
+      "weekday": 1,
+      "hour": 10,
+      "minute": 0
+    },
+    "blogger_pool_admission": {
+      "enabled": false,
+      "hour": 10,
+      "minute": 30
+    },
+    "blogger_pool_trial": {
+      "enabled": false,
+      "hour": 11,
+      "minute": 0
+    },
+    "blogger_pool_review": {
+      "enabled": false,
+      "weekday": 1,
+      "hour": 11,
+      "minute": 30
     }
   },
   "notifications": {
@@ -415,6 +437,43 @@
         {"key": "consensus_cool", "label": "多人共识 · 去掉放量", "base": "consensus", "frozen_from": "2026-12-14", "max_volume_ratio": 2},
         {"key": "pool_endorsed", "label": "全部新推荐 · 只看推荐、买入、持有", "base": "pool", "frozen_from": "2026-12-15", "participation": ["BUY", "HOLD", "RECOMMEND"]}
       ]
+    }
+  },
+  "blogger_pool": {
+    "enabled": false,
+    "window_days": 5,
+    "target_enabled": {"ths": 556, "eastmoney": 540, "xueqiu": 470},
+    "target_tolerance": 0.1,
+    "report_share_min_labelled": 5,
+    "admission": {
+      "min_followers": 100,
+      "sample_lookback_days": 30,
+      "sample_articles": 3,
+      "daily_limit_per_source": 6,
+      "weekly_limit_per_source": 30,
+      "concurrency": 2,
+      "baseline_wait_seconds": 600,
+      "reject_cooldown_days": 90
+    },
+    "trial": {
+      "days": 30,
+      "min_recommended_docs": 1,
+      "max_report_share": 0.8,
+      "min_evaluated_articles": 8
+    },
+    "review": {
+      "lookback_days": 60,
+      "inactive_days": 30,
+      "never_recommended_min_analyzed": 10,
+      "poor_min_evaluated_articles": 20,
+      "report_share_note": 0.8,
+      "snooze_days": 28
+    },
+    "discovery": {
+      "sources": [],
+      "max_requests": 200,
+      "max_candidates_per_source": 30,
+      "run_timeout_minutes": 90
     }
   },
   "trading": {

@@ -410,6 +410,30 @@
       "enabled": false,
       "hour": 9,
       "minute": 15
+    },
+    // 博主池（见 blogger_pool）：都在白天跑，避开夜间入库。weekday 1 = 周一 … 7 = 周日；每周任务错过时一天内补跑。
+    // 发现：让订阅台找候选并入队；准入：给候选订阅、抽样分析；试用：评估试用账号，期满转正或自动退订；复审：给存量账号出淘汰建议。
+    "blogger_pool_discovery": {
+      "enabled": false,
+      "weekday": 1,
+      "hour": 10,
+      "minute": 0
+    },
+    "blogger_pool_admission": {
+      "enabled": false,
+      "hour": 10,
+      "minute": 30
+    },
+    "blogger_pool_trial": {
+      "enabled": false,
+      "hour": 11,
+      "minute": 0
+    },
+    "blogger_pool_review": {
+      "enabled": false,
+      "weekday": 1,
+      "hour": 11,
+      "minute": 30
     }
   },
   "notifications": {
@@ -477,6 +501,62 @@
         {"key": "consensus_cool", "label": "多人共识 · 去掉放量", "base": "consensus", "frozen_from": "2026-12-14", "max_volume_ratio": 2},
         {"key": "pool_endorsed", "label": "全部新推荐 · 只看推荐、买入、持有", "base": "pool", "frozen_from": "2026-12-15", "participation": ["BUY", "HOLD", "RECOMMEND"]}
       ]
+    }
+  },
+  // 博主池：同花顺、东方财富、雪球三个订阅台的账号（OpenList 作者不在内）。订阅和黑名单仍以订阅台为准，这里只做判断和审计。
+  // 第一次同步把现有订阅导入为正式（存量）账号；之后在订阅台直接订阅的账号进入试用，发现任务和博主池页添加的候选先过准入。
+  // 试用账号的推荐照常入库、评估、出现在明细里，但不参与多人共识和高胜率博主推送（信号回放同样按转正时间计入），转正后才算。
+  // window_days：评估用的持有天数（5 = 5 日文章胜率）。target_enabled：各订阅台在池账号（正式 + 试用 + 验证中）的目标数，
+  // 低于 target × (1 - target_tolerance) 时告警并把发现名额翻倍，高于 target × (1 + target_tolerance) 时暂停发现。
+  // report_share_min_labelled：有至少这么多条已标注参与类型的推荐，研报/资讯清单（REPORT）占比规则才生效。
+  // 胜率规则都用收缩后的文章胜率及 95% 区间：以全池为先验，样本少的向全池水平靠拢，只有上限也低于全池中位数才算表现差。
+  "blogger_pool": {
+    "enabled": false,
+    "window_days": 5,
+    "target_enabled": {"ths": 556, "eastmoney": 540, "xueqiu": 470},
+    "target_tolerance": 0.1,
+    "report_share_min_labelled": 5,
+    // 准入：粉丝不少于 min_followers；订阅时订阅台 ACK 首轮帖子（夜间入库不会分析它们），等首轮同步最多 baseline_wait_seconds 秒，
+    // 取近 sample_lookback_days 天最新 sample_articles 篇原创文字帖干跑分析（不写推荐、不进统计），有一篇解析出推荐就开始试用，
+    // 否则删订阅并在 reject_cooldown_days 天内不再验证。每个订阅台每天最多验证 daily_limit_per_source 个、每周 weekly_limit_per_source 个；
+    // 分析并发 concurrency 个，仍受全局模型并发总闸限制。样本全部分析失败（模型或 Agent 问题）的候选下次重试。
+    "admission": {
+      "min_followers": 100,
+      "sample_lookback_days": 30,
+      "sample_articles": 3,
+      "daily_limit_per_source": 6,
+      "weekly_limit_per_source": 30,
+      "concurrency": 2,
+      "baseline_wait_seconds": 600,
+      "reject_cooldown_days": 90
+    },
+    // 试用 days 天，期满转正需同时满足：至少 min_recommended_docs 篇文章出推荐；REPORT 占比低于 max_report_share；
+    // 已评估文章达到 min_evaluated_articles 篇时，文章胜率 95% 上限不低于全池中位数。不达标则暂停订阅并 ACK 待处理帖子（可在博主池页恢复）。
+    "trial": {
+      "days": 30,
+      "min_recommended_docs": 1,
+      "max_report_share": 0.8,
+      "min_evaluated_articles": 8
+    },
+    // 每周复审正式账号（近 lookback_days 天），只出建议、确认后才执行：inactive_days 天没有新文章 → 建议退订；
+    // 分析了 never_recommended_min_analyzed 篇以上却没有一篇出推荐 → 建议拉黑；已评估文章不少于 poor_min_evaluated_articles 篇
+    // 且胜率上限低于全池中位数 → 建议退订（表现差）；REPORT 占比达到 report_share_note → 只打标签。忽略的建议 snooze_days 天内不再提。
+    "review": {
+      "lookback_days": 60,
+      "inactive_days": 30,
+      "never_recommended_min_analyzed": 10,
+      "poor_min_evaluated_articles": 20,
+      "report_share_note": 0.8,
+      "snooze_days": 28
+    },
+    // 发现：每周让 sources 里的订阅台各跑一次发现任务（每次最多 max_requests 次平台请求，被风控挑战即停并告警），
+    // 每台每周最多 max_candidates_per_source 个新候选进入准入队列（低于目标时翻倍）；等订阅台任务最多 run_timeout_minutes 分钟。
+    // 订阅台排除黑名单和已订阅账号；博主池已知的账号不会重复加入，只有冷却期满的被拒账号会再次成为候选。
+    "discovery": {
+      "sources": [],
+      "max_requests": 200,
+      "max_candidates_per_source": 30,
+      "run_timeout_minutes": 90
     }
   },
   "trading": {

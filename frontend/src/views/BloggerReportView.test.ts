@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BloggerReportView from './BloggerReportView.vue'
 import type { BloggerReportRow } from '../api/types'
 
-const mocks = vi.hoisted(() => ({ bloggerReport: vi.fn(), blacklistBloggers: vi.fn() }))
+const mocks = vi.hoisted(() => ({ bloggerReport: vi.fn(), blacklistBloggers: vi.fn(), bloggerPool: vi.fn() }))
 vi.mock('../api/client', () => ({ api: mocks }))
 
 function row(source: BloggerReportRow['source'], user_id: string, name: string, extra: Partial<BloggerReportRow> = {}): BloggerReportRow {
@@ -57,6 +57,20 @@ describe('blogger report', () => {
     expect(wrapper.text()).toContain('已跳过 2 位 OpenList 作者或已拉黑博主')
     await wrapper.get('[data-testid="select-filtered"]').trigger('click')
     expect(wrapper.get('[data-testid="batch-bar"]').text()).toContain('已选 2 位')
+  })
+
+  it('opens the pool tab without reading the desks for the report', async () => {
+    mocks.bloggerPool.mockRejectedValue(new Error('pool offline'))
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-testid="tab-pool"]').trigger('click')
+    await flushPromises()
+    expect(window.location.search).toBe('?tab=pool')
+    expect(mocks.bloggerPool).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('pool offline')
+    await wrapper.get('[data-testid="tab-report"]').trigger('click')
+    expect(window.location.search).toBe('')
+    expect(mocks.bloggerReport).toHaveBeenCalledTimes(1)
   })
 
   it('blacklists the selection after confirmation and reloads', async () => {

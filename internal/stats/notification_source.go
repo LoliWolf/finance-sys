@@ -41,10 +41,16 @@ type consensusEventRow struct {
 
 // ConsensusCandidates groups long recommendations dated from..to by symbol and
 // keeps symbols with at least minBloggers distinct bloggers, most bloggers
-// first. Blogger names are ordered by their latest recommendation.
+// first. Blogger names are ordered by their latest recommendation. Posts of
+// pool accounts not yet admitted to the digests (candidates, trials) do not
+// count.
 func (s *Service) ConsensusCandidates(ctx context.Context, from time.Time, to time.Time, minBloggers int) ([]ConsensusCandidate, error) {
+	heldOut, err := s.heldOutPoolDocuments(ctx, from.AddDate(0, 0, -1))
+	if err != nil {
+		return nil, err
+	}
 	var rows []consensusEventRow
-	err := s.db.WithContext(ctx).
+	err = excludeHeldOut(s.db.WithContext(ctx), heldOut).
 		Table("recommendation_events AS re").
 		Select(`COALESCE(sm.ts_code, re.symbol) AS ts_code, COALESCE(sm.name, '') AS security_name, re.asset_type,
 			re.blogger_id, b.name AS blogger_name, re.recommend_date`).
@@ -119,13 +125,18 @@ type RecentRecommendation struct {
 }
 
 // RecentRecommendations lists non-superseded recommendations of the bloggers
-// in one direction dated on or after from, newest first, one per dedupe key.
+// in one direction dated on or after from, newest first, one per dedupe key,
+// leaving out posts of pool accounts not yet admitted to the digests.
 func (s *Service) RecentRecommendations(ctx context.Context, bloggerIDs []int64, from time.Time, direction string) ([]RecentRecommendation, error) {
 	if len(bloggerIDs) == 0 {
 		return []RecentRecommendation{}, nil
 	}
+	heldOut, err := s.heldOutPoolDocuments(ctx, from.AddDate(0, 0, -1))
+	if err != nil {
+		return nil, err
+	}
 	var rows []RecentRecommendation
-	err := s.db.WithContext(ctx).
+	err = excludeHeldOut(s.db.WithContext(ctx), heldOut).
 		Table("recommendation_events AS re").
 		Select(`re.id AS recommendation_event_id, re.blogger_id, re.dedupe_key, COALESCE(sm.ts_code, re.symbol) AS ts_code,
 			COALESCE(sm.name, '') AS security_name, re.asset_type, re.recommend_date, re.thesis, re.confidence`).

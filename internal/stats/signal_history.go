@@ -19,11 +19,15 @@ type SignalHistory struct {
 	windowDays int
 	rows       []metricRow
 	events     []historyEvent
+	// holdouts leaves out posts of blogger pool accounts before the digests
+	// counted them (candidates, trials, accounts never admitted).
+	holdouts *poolHoldouts
 }
 
 // historyEvent's AvailableAt follows metricRow.AvailableAt.
 type historyEvent struct {
 	RecommendationEventID int64
+	SourceDocumentID      int64
 	BloggerID             int64
 	BloggerName           string
 	DedupeKey             string
@@ -79,7 +83,7 @@ func (s *Service) LoadSignalHistory(ctx context.Context, from time.Time, to time
 	}
 	err = s.db.WithContext(ctx).
 		Table("recommendation_events AS re").
-		Select(`re.id AS recommendation_event_id, re.blogger_id, b.name AS blogger_name, re.dedupe_key,
+		Select(`re.id AS recommendation_event_id, re.source_document_id, re.blogger_id, b.name AS blogger_name, re.dedupe_key,
 			COALESCE(sm.ts_code, re.symbol) AS ts_code, COALESCE(sm.name, '') AS security_name, re.asset_type,
 			re.recommend_date, SUBSTR(re.thesis, 1, 64) AS thesis, re.confidence, re.participation_type, `+eventSourceTypeColumn+`,
 			re.created_at AS available_at`).
@@ -92,6 +96,9 @@ func (s *Service) LoadSignalHistory(ctx context.Context, from time.Time, to time
 		Scan(&history.events).Error
 	if err != nil {
 		return nil, fmt.Errorf("load signal history events: %w", err)
+	}
+	if history.holdouts, err = s.loadPoolHoldouts(ctx); err != nil {
+		return nil, err
 	}
 	return history, nil
 }
@@ -119,6 +126,12 @@ func (p *PointInTimeStats) available(at time.Time) bool {
 	return !at.After(p.cutoff)
 }
 
+// counted reports whether a digest at the cutoff saw the post: it existed and
+// its pool account (if any) was admitted to the digests by then.
+func (p *PointInTimeStats) counted(at time.Time, sourceDocumentID int64) bool {
+	return p.available(at) && !p.history.holdouts.heldOut(sourceDocumentID, p.cutoff)
+}
+
 // BloggerRankings ranks the history's metrics as of the cutoff. It supports
 // the filters the top-blogger digest uses and rejects any other.
 func (p *PointInTimeStats) BloggerRankings(_ context.Context, filter Filter) (*BloggerRankingResponse, error) {
@@ -133,7 +146,7 @@ func (p *PointInTimeStats) BloggerRankings(_ context.Context, filter Filter) (*B
 	rows := make([]metricRow, 0, len(p.history.rows))
 	for _, entry := range p.history.rows {
 		date := dateOnlyUTC(entry.RecommendDate)
-		if (filter.DateFrom != nil && date.Before(*filter.DateFrom)) || (filter.DateTo != nil && date.After(*filter.DateTo)) || !p.available(entry.AvailableAt) {
+		if (filter.DateFrom != nil && date.Before(*filter.DateFrom)) || (filter.DateTo != nil && date.After(*filter.DateTo)) || !p.counted(entry.AvailableAt, entry.SourceDocumentID) {
 			continue
 		}
 		row := entry
@@ -152,7 +165,7 @@ func (p *PointInTimeStats) ConsensusCandidates(_ context.Context, from time.Time
 	rows := make([]consensusEventRow, 0)
 	for _, event := range p.history.events {
 		date := dateOnlyUTC(event.RecommendDate)
-		if date.Before(from) || date.After(to) || !p.available(event.AvailableAt) {
+		if date.Before(from) || date.After(to) || !p.counted(event.AvailableAt, event.SourceDocumentID) {
 			continue
 		}
 		rows = append(rows, consensusEventRow{TSCode: event.TSCode, SecurityName: event.SecurityName, AssetType: event.AssetType,
@@ -174,7 +187,7 @@ func (p *PointInTimeStats) RecentRecommendations(_ context.Context, bloggerIDs [
 	rows := make([]RecentRecommendation, 0)
 	for _, event := range p.history.events {
 		date := dateOnlyUTC(event.RecommendDate)
-		if _, ok := wanted[event.BloggerID]; !ok || date.Before(from) || date.After(p.day) || !p.available(event.AvailableAt) {
+		if _, ok := wanted[event.BloggerID]; !ok || date.Before(from) || date.After(p.day) || !p.counted(event.AvailableAt, event.SourceDocumentID) {
 			continue
 		}
 		rows = append(rows, RecentRecommendation{RecommendationEventID: event.RecommendationEventID, BloggerID: event.BloggerID,
@@ -190,7 +203,7 @@ func (p *PointInTimeStats) RecommendedSymbols(from time.Time, to time.Time) []st
 	seen := make(map[string]struct{})
 	for _, event := range p.history.events {
 		date := dateOnlyUTC(event.RecommendDate)
-		if date.Before(from) || date.After(to) || !p.available(event.AvailableAt) {
+		if date.Before(from) || date.After(to) || !p.counted(event.AvailableAt, event.SourceDocumentID) {
 			continue
 		}
 		seen[strings.ToUpper(event.TSCode)] = struct{}{}

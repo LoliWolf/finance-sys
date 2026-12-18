@@ -146,7 +146,7 @@ func (s *Service) FilterSignalPositions(ctx context.Context, history *SignalHist
 		sources := map[string]struct{}{}
 		participations := map[string]struct{}{}
 		for _, event := range byCode[code] {
-			if !asOf.available(event.AvailableAt) {
+			if !asOf.counted(event.AvailableAt, event.SourceDocumentID) {
 				continue
 			}
 			date := dateOnlyUTC(event.RecommendDate)

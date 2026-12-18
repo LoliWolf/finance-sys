@@ -22,7 +22,8 @@ func signalFixture(t *testing.T) *Service {
 		`ALTER TABLE recommendation_events ADD COLUMN dedupe_key TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE recommendation_events ADD COLUMN created_at DATETIME`,
 		`ALTER TABLE stock_daily_quotes ADD COLUMN amount REAL NOT NULL DEFAULT 0`,
-		`CREATE TABLE external_document_ingestions(id INTEGER PRIMARY KEY, source_type INTEGER, document_id INTEGER)`,
+		`CREATE TABLE external_document_ingestions(id INTEGER PRIMARY KEY, source_type INTEGER, document_id INTEGER, file_name TEXT NOT NULL DEFAULT '', article_date DATE)`,
+		`CREATE TABLE blogger_pool_accounts(id INTEGER PRIMARY KEY, source_type INTEGER, user_id INTEGER, push_eligible_from DATETIME)`,
 	} {
 		require.NoError(t, s.db.Exec(ddl).Error)
 	}
@@ -130,7 +131,7 @@ func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
 	s := signalFixture(t)
 	require.NoError(t, s.db.Exec(`INSERT INTO bloggers VALUES(1,'甲','甲',''),(2,'乙','乙',''),(3,'丙','丙','')`).Error)
 	require.NoError(t, s.db.Exec(`INSERT INTO security_master(ts_code,name,sector_type,industry,asset_type) VALUES('600001.SH','一号','','软件服务','STOCK'),('600002.SH','二号','','软件服务','STOCK'),('600003.SH','三号','','半导体','STOCK')`).Error)
-	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions VALUES(1,3,1),(2,2,2),(5,4,5)`).Error)
+	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions(id, source_type, document_id) VALUES(1,3,1),(2,2,2),(5,4,5)`).Error)
 	for _, event := range []struct {
 		id, blogger          int
 		symbol, date, thesis string
@@ -213,7 +214,7 @@ func TestFilterSignalPositionsJudgesWhatExisted(t *testing.T) {
 	require.NoError(t, s.db.Exec(`INSERT INTO bloggers VALUES(1,'甲','甲',''),(2,'乙','乙',''),(3,'丙','丙','')`).Error)
 	require.NoError(t, s.db.Exec(`INSERT INTO security_master(ts_code,name,sector_type) VALUES('600001.SH','一号',''),('600002.SH','二号','')`).Error)
 	// Only blogger 3's document came through the Xueqiu desk.
-	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions VALUES(1,2,3)`).Error)
+	require.NoError(t, s.db.Exec(`INSERT INTO external_document_ingestions(id, source_type, document_id) VALUES(1,2,3)`).Error)
 	for _, event := range []struct {
 		id, blogger    int
 		symbol, date   string
