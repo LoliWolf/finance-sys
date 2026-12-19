@@ -385,6 +385,52 @@ func (c *Client) DiscoveryCandidates(ctx context.Context, runID int64, limit int
 	return response.Items, nil
 }
 
+// Poll priorities split a desk's polls 4:2:1 while it is behind schedule.
+const (
+	PollPriorityHigh   = "high"
+	PollPriorityNormal = "normal"
+	PollPriorityLow    = "low"
+)
+
+// PollPriority is one subscription's poll priority, by user id.
+type PollPriority struct {
+	UserID   int64  `json:"user_id"`
+	Priority string `json:"priority"`
+	Note     string `json:"note,omitempty"`
+}
+
+// PollPriorityResult is what the desk did with a SetPollPriorities call:
+// priorities changed and unchanged, and user ids it has no subscription for.
+type PollPriorityResult struct {
+	Changed   int     `json:"changed"`
+	Unchanged int     `json:"unchanged"`
+	Missing   []int64 `json:"missing"`
+}
+
+// ErrPollPriorityUnsupported means the desk does not take poll priorities.
+var ErrPollPriorityUnsupported = errors.New("desk does not support poll priorities")
+
+// SetPollPriorities sends the listed subscriptions' poll priorities in one
+// request; the desk keeps the other subscriptions' as they are.
+func (c *Client) SetPollPriorities(ctx context.Context, items []PollPriority) (PollPriorityResult, error) {
+	var response struct {
+		Result *PollPriorityResult `json:"result"`
+	}
+	const path = "/api/subscriptions/poll-priorities"
+	err := c.do(ctx, http.MethodPost, path, nil, map[string]any{"items": items}, &response)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed) {
+		return PollPriorityResult{}, fmt.Errorf("%w: %v", ErrPollPriorityUnsupported, err)
+	}
+	if err != nil {
+		return PollPriorityResult{}, err
+	}
+	if response.Result == nil {
+		return PollPriorityResult{}, fmt.Errorf("%s POST %s: response has no result", c.name, path)
+	}
+	return *response.Result, nil
+}
+
 // BlacklistEntry is an account the desk will never subscribe (again).
 type BlacklistEntry struct {
 	UserID     int64     `json:"user_id"`

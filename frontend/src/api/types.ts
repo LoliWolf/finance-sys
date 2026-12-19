@@ -1322,7 +1322,7 @@ export interface BloggerBlacklistResponse {
 export type PoolSource = 'ths' | 'eastmoney' | 'xueqiu'
 export type PoolStatus = 'CANDIDATE' | 'VERIFYING' | 'TRIAL' | 'ACTIVE' | 'REJECTED' | 'DROPPED' | 'UNSUBSCRIBED' | 'BLACKLISTED'
 export type PoolAction = 'confirm' | 'dismiss' | 'promote' | 'retrial' | 'drop' | 'unsubscribe' | 'reject' | 'requeue'
-export type PoolRunKind = 'discovery' | 'admission' | 'trial' | 'review'
+export type PoolRunKind = 'discovery' | 'admission' | 'trial' | 'review' | 'polling'
 
 export interface PoolRuleHit {
   rule: string
@@ -1464,13 +1464,27 @@ export interface PoolSettings {
   trial: { days: number; min_recommended_docs: number; max_report_share: number; min_evaluated_articles: number }
   review: { lookback_days: number; inactive_days: number; never_recommended_min_analyzed: number; poor_min_evaluated_articles: number; report_share_note: number; snooze_days: number }
   discovery: { sources: PoolSource[]; max_requests: number; max_candidates_per_source: number; run_timeout_minutes: number }
+  polling: { sources: PoolSource[]; lookback_days: number; high_min_recommended_docs: number; low_min_subscribed_days: number }
+}
+
+// One desk's part of the latest poll-priority run (output of a "polling" run).
+export interface PoolPollingSource {
+  source: PoolSource
+  label: string
+  high: number
+  normal: number
+  low: number
+  changed: number
+  unchanged: number
+  missing: number
+  skipped?: string
 }
 
 export interface PoolOverview {
   generated_at: string
   enabled: boolean
   settings: PoolSettings
-  schedule: { discovery: PoolWeeklySchedule; admission: PoolDailySchedule; trial: PoolDailySchedule; review: PoolWeeklySchedule }
+  schedule: { discovery: PoolWeeklySchedule; admission: PoolDailySchedule; trial: PoolDailySchedule; review: PoolWeeklySchedule; polling: PoolDailySchedule }
   sources: PoolSourceSummary[]
   proposals: PoolAccount[]
   trials: PoolAccount[]

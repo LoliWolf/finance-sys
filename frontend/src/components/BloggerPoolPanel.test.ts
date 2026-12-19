@@ -29,10 +29,12 @@ function overview(): PoolOverview {
       trial: { days: 30, min_recommended_docs: 1, max_report_share: 0.8, min_evaluated_articles: 8 },
       review: { lookback_days: 60, inactive_days: 30, never_recommended_min_analyzed: 10, poor_min_evaluated_articles: 20, report_share_note: 0.8, snooze_days: 28 },
       discovery: { sources: ['ths'], max_requests: 200, max_candidates_per_source: 30, run_timeout_minutes: 90 },
+      polling: { sources: ['ths'], lookback_days: 30, high_min_recommended_docs: 15, low_min_subscribed_days: 14 },
     },
     schedule: {
       discovery: { enabled: true, weekday: 1, hour: 10, minute: 0 }, admission: { enabled: true, hour: 10, minute: 30 },
       trial: { enabled: true, hour: 11, minute: 0 }, review: { enabled: true, weekday: 1, hour: 11, minute: 30 },
+      polling: { enabled: true, hour: 12, minute: 0 },
     },
     sources: [{ source: 'ths', label: '同花顺', counts: { ACTIVE: 500, TRIAL: 2 }, in_pool: 502, target: 556, below_target: true }],
     proposals: [
@@ -47,7 +49,11 @@ function overview(): PoolOverview {
     recent: [account(5, { status: 'DROPPED', origin: 'DISCOVERY', push_eligible: false, status_reason: '试用 30 天没有新文章进入 FinanceSys' })],
     notes: [],
     decisions: [{ id: 1, account_id: 5, source: 'ths', user_id: '1005', screen_name: '博主5', account_status: 'DROPPED', action: 'DROP', from_status: 'TRIAL', to_status: 'DROPPED', rule: 'TRIAL_NO_ARTICLES', reason: '试用 30 天没有新文章', decided_by: 'system', created_at: '2026-12-21T03:00:00Z' }],
-    runs: [{ id: 77, kind: 'review', status: 'SUCCEEDED', manual: false, scheduled_at: '2026-12-21T03:30:00Z', finished_at: '2026-12-21T03:31:00Z' }],
+    runs: [
+      { id: 78, kind: 'polling', status: 'SUCCEEDED', manual: false, scheduled_at: '2026-12-21T04:00:00Z', finished_at: '2026-12-21T04:00:05Z',
+        output: { sources: [{ source: 'ths', label: '同花顺', high: 120, normal: 300, low: 82, changed: 502, unchanged: 0, missing: 0 }] } },
+      { id: 77, kind: 'review', status: 'SUCCEEDED', manual: false, scheduled_at: '2026-12-21T03:30:00Z', finished_at: '2026-12-21T03:31:00Z' },
+    ],
   }
 }
 
@@ -75,6 +81,8 @@ describe('blogger pool panel', () => {
     expect(wrapper.text()).toContain('在池 502 / 目标 556')
     expect(wrapper.text()).toContain('低于目标')
     expect(wrapper.text()).toContain('周一 11:30 复审')
+    expect(wrapper.text()).toContain('每天 12:00 巡检优先级')
+    expect(wrapper.get('[data-testid="pool-polling"]').text()).toContain('巡检：高频 120 · 标准 300 · 低频 82')
     const proposals = wrapper.get('[data-testid="pool-proposals"]').text()
     expect(proposals).toContain('退订 · 表现差')
     expect(proposals).toContain('拉黑 · 从未出推荐')

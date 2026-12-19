@@ -697,11 +697,31 @@ func TestValidateBloggerPool(t *testing.T) {
 			c.Scheduler.Enabled = true
 			c.Scheduler.BloggerPoolDiscovery = config.WeeklyTaskScheduleConfig{Enabled: true, Weekday: 1, Hour: 10}
 		}, "blogger_pool.discovery.sources must list a desk"},
+		"polling schedule needs desks": {func(c *config.Config) {
+			c.Scheduler.Enabled = true
+			c.Scheduler.BloggerPoolPolling = config.DailyTaskScheduleConfig{Enabled: true, Hour: 12}
+		}, "blogger_pool.polling.sources must list a desk"},
+		"polling desk off":   {func(c *config.Config) { c.BloggerPool.Polling.Sources = []string{"eastmoney"} }, "external_documents.eastmoney must be enabled when blogger_pool.polling.sources"},
+		"polling desk twice": {func(c *config.Config) { c.BloggerPool.Polling.Sources = []string{"ths", "ths"} }, "blogger_pool.polling.sources lists \"ths\" twice"},
+		"polling threshold": {func(c *config.Config) {
+			c.BloggerPool.Polling.Sources = []string{"ths"}
+			c.BloggerPool.Polling.HighMinRecommendedDocs = 0
+		}, "blogger_pool.polling.high_min_recommended_docs"},
+		"polling look-back": {func(c *config.Config) {
+			c.BloggerPool.Polling.Sources = []string{"ths"}
+			c.BloggerPool.Polling.LookbackDays = 91
+		}, "blogger_pool.polling.lookback_days"},
 	} {
 		cfg := load()
 		tc.edit(&cfg)
 		require.ErrorContains(t, config.Validate(&cfg), tc.message, name)
 	}
+
+	cfg = load()
+	cfg.Scheduler.Enabled = true
+	cfg.BloggerPool.Polling.Sources = []string{"ths"}
+	cfg.Scheduler.BloggerPoolPolling = config.DailyTaskScheduleConfig{Enabled: true, Hour: 12}
+	require.NoError(t, config.Validate(&cfg), "polling the enabled desk daily is valid")
 
 	cfg = load()
 	cfg.BloggerPool.Enabled = false

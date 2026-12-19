@@ -412,7 +412,8 @@
       "minute": 15
     },
     // 博主池（见 blogger_pool）：都在白天跑，避开夜间入库。weekday 1 = 周一 … 7 = 周日；每周任务错过时一天内补跑。
-    // 发现：让订阅台找候选并入队；准入：给候选订阅、抽样分析；试用：评估试用账号，期满转正或自动退订；复审：给存量账号出淘汰建议。
+    // 发现：让订阅台找候选并入队；准入：给候选订阅、抽样分析；试用：评估试用账号，期满转正或自动退订；复审：给存量账号出淘汰建议；
+    // 巡检优先级：每天给订阅台发各账号的巡检优先级（见 blogger_pool.polling）。
     "blogger_pool_discovery": {
       "enabled": false,
       "weekday": 1,
@@ -434,6 +435,11 @@
       "weekday": 1,
       "hour": 11,
       "minute": 30
+    },
+    "blogger_pool_polling": {
+      "enabled": false,
+      "hour": 12,
+      "minute": 0
     }
   },
   "notifications": {
@@ -557,6 +563,15 @@
       "max_requests": 200,
       "max_candidates_per_source": 30,
       "run_timeout_minutes": 90
+    },
+    // 巡检优先级：给 sources 里的订阅台发博主池在订阅账号的巡检优先级。近 lookback_days 天出推荐的文章不少于 high_min_recommended_docs 篇 → 高频；
+    // 正式账号近 lookback_days 天一篇都没有、且已订阅满 low_min_subscribed_days 天 → 低频；其余（含试用、验证中）→ 标准。
+    // 订阅台巡检跟不上时按 高频:标准:低频 = 4:2:1 分配巡检次数，不改变请求间隔和总请求量；不支持的订阅台跳过。
+    "polling": {
+      "sources": [],
+      "lookback_days": 30,
+      "high_min_recommended_docs": 15,
+      "low_min_subscribed_days": 14
     }
   },
   "trading": {

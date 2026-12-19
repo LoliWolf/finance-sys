@@ -389,6 +389,7 @@ type SchedulerConfig struct {
 	BloggerPoolAdmission DailyTaskScheduleConfig  `json:"blogger_pool_admission"`
 	BloggerPoolTrial     DailyTaskScheduleConfig  `json:"blogger_pool_trial"`
 	BloggerPoolReview    WeeklyTaskScheduleConfig `json:"blogger_pool_review"`
+	BloggerPoolPolling   DailyTaskScheduleConfig  `json:"blogger_pool_polling"`
 }
 
 type DailyTaskScheduleConfig struct {
@@ -427,6 +428,7 @@ type BloggerPoolConfig struct {
 	Trial                  BloggerPoolTrialConfig     `json:"trial"`
 	Review                 BloggerPoolReviewConfig    `json:"review"`
 	Discovery              BloggerPoolDiscoveryConfig `json:"discovery"`
+	Polling                BloggerPoolPollingConfig   `json:"polling"`
 }
 
 // BloggerPoolAdmissionConfig: a candidate needs MinFollowers followers and,
@@ -489,6 +491,21 @@ type BloggerPoolDiscoveryConfig struct {
 	MaxCandidatesPerSource int      `json:"max_candidates_per_source"`
 	// RunTimeoutMinutes bounds how long the task waits for the desk runs.
 	RunTimeoutMinutes int `json:"run_timeout_minutes"`
+}
+
+// BloggerPoolPollingConfig sends the listed desks ("ths", "eastmoney",
+// "xueqiu") a poll priority for each pool account, so a desk that cannot
+// keep up with its schedule polls the valuable accounts more often (high,
+// normal and low split the polls 4:2:1). An account with at least
+// HighMinRecommendedDocs articles carrying recommendations over the last
+// LookbackDays days is high; an active account with none is low once it has
+// been subscribed for LowMinSubscribedDays days; the rest, including trials,
+// are normal.
+type BloggerPoolPollingConfig struct {
+	Sources                []string `json:"sources"`
+	LookbackDays           int      `json:"lookback_days"`
+	HighMinRecommendedDocs int      `json:"high_min_recommended_docs"`
+	LowMinSubscribedDays   int      `json:"low_min_subscribed_days"`
 }
 
 // NotificationsConfig pushes research digests to the self-hosted ntfy topic.

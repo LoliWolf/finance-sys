@@ -29,6 +29,7 @@ var poolTaskTypes = map[string]domain.ScheduledTaskType{
 	"admission": domain.ScheduledTaskTypeBloggerPoolAdmission,
 	"trial":     domain.ScheduledTaskTypeBloggerPoolTrial,
 	"review":    domain.ScheduledTaskTypeBloggerPoolReview,
+	"polling":   domain.ScheduledTaskTypeBloggerPoolPolling,
 }
 
 func poolRunKind(taskType domain.ScheduledTaskType) string {
@@ -157,6 +158,7 @@ type PoolScheduleView struct {
 	Admission config.DailyTaskScheduleConfig  `json:"admission"`
 	Trial     config.DailyTaskScheduleConfig  `json:"trial"`
 	Review    config.WeeklyTaskScheduleConfig `json:"review"`
+	Polling   config.DailyTaskScheduleConfig  `json:"polling"`
 }
 
 // PoolOverview is the pool page: the funnel per desk, the open proposals,
@@ -186,7 +188,7 @@ func (s *BloggerPoolService) Overview(ctx context.Context) (*PoolOverview, error
 	overview := &PoolOverview{
 		GeneratedAt: s.now(), Enabled: cfg.BloggerPool.Enabled, Settings: cfg.BloggerPool,
 		Schedule: PoolScheduleView{Discovery: cfg.Scheduler.BloggerPoolDiscovery, Admission: cfg.Scheduler.BloggerPoolAdmission,
-			Trial: cfg.Scheduler.BloggerPoolTrial, Review: cfg.Scheduler.BloggerPoolReview},
+			Trial: cfg.Scheduler.BloggerPoolTrial, Review: cfg.Scheduler.BloggerPoolReview, Polling: cfg.Scheduler.BloggerPoolPolling},
 		Sources: []PoolSourceView{}, Proposals: []PoolAccountView{}, Trials: []PoolAccountView{}, Candidates: []PoolAccountView{},
 		Recent: []PoolAccountView{}, Notes: []PoolAccountView{}, Decisions: []PoolDecisionView{}, Runs: []PoolRunView{},
 	}
@@ -472,12 +474,12 @@ func (s *BloggerPoolService) HandleReviewTask(ctx context.Context, _ json.RawMes
 	return s.RunReview(ctx)
 }
 
-// EnqueueRun queues a run of one pool task (discovery, admission, trial or
-// review) now.
+// EnqueueRun queues a run of one pool task (discovery, admission, trial,
+// review or polling) now.
 func (s *BloggerPoolService) EnqueueRun(ctx context.Context, kind string) (*db_model.ScheduledTaskRun, error) {
 	taskType, ok := poolTaskTypes[kind]
 	if !ok {
-		return nil, fmt.Errorf("%w: unknown run kind %q (expected discovery, admission, trial or review)", ErrInvalidPoolRequest, kind)
+		return nil, fmt.Errorf("%w: unknown run kind %q (expected discovery, admission, trial, review or polling)", ErrInvalidPoolRequest, kind)
 	}
 	if _, err := s.enabledConfig(); err != nil {
 		return nil, err
