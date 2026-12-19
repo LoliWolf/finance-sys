@@ -40,6 +40,10 @@ const (
 	// ScheduledTaskTypeBloggerPoolReview reviews every active account and
 	// raises removal proposals for an operator (weekly).
 	ScheduledTaskTypeBloggerPoolReview ScheduledTaskType = 21
+	// ScheduledTaskTypeBloggerPoolPolling ranks the pool's accounts by how
+	// often their posts carry recommendations and sends the desks their poll
+	// priorities (daily).
+	ScheduledTaskTypeBloggerPoolPolling ScheduledTaskType = 22
 )
 
 func (t ScheduledTaskType) Valid() bool {
@@ -51,7 +55,8 @@ func (t ScheduledTaskType) Valid() bool {
 		return true
 	case ScheduledTaskTypeConsensusNotification, ScheduledTaskTypeTopBloggerNotification, ScheduledTaskTypeTargetSupplement, ScheduledTaskTypeHKDailySync:
 		return true
-	case ScheduledTaskTypeBloggerPoolDiscovery, ScheduledTaskTypeBloggerPoolAdmission, ScheduledTaskTypeBloggerPoolTrial, ScheduledTaskTypeBloggerPoolReview:
+	case ScheduledTaskTypeBloggerPoolDiscovery, ScheduledTaskTypeBloggerPoolAdmission, ScheduledTaskTypeBloggerPoolTrial, ScheduledTaskTypeBloggerPoolReview,
+		ScheduledTaskTypeBloggerPoolPolling:
 		return true
 	default:
 		return false
@@ -102,6 +107,8 @@ func (t ScheduledTaskType) String() string {
 		return "BLOGGER_POOL_TRIAL"
 	case ScheduledTaskTypeBloggerPoolReview:
 		return "BLOGGER_POOL_REVIEW"
+	case ScheduledTaskTypeBloggerPoolPolling:
+		return "BLOGGER_POOL_POLLING"
 	default:
 		return "UNKNOWN_" + strconv.FormatUint(uint64(t), 10)
 	}

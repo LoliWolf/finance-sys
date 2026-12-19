@@ -217,7 +217,7 @@ func (s *AutomaticScheduler) runLane(ctx context.Context, lane string) {
 				// one at a time; admission waits for desks and model calls.
 				if lane == "pool" {
 					types = []domain.ScheduledTaskType{domain.ScheduledTaskTypeBloggerPoolDiscovery, domain.ScheduledTaskTypeBloggerPoolAdmission,
-						domain.ScheduledTaskTypeBloggerPoolTrial, domain.ScheduledTaskTypeBloggerPoolReview}
+						domain.ScheduledTaskTypeBloggerPoolTrial, domain.ScheduledTaskTypeBloggerPoolReview, domain.ScheduledTaskTypeBloggerPoolPolling}
 				}
 				for n := 0; n < maxScheduledTasksPerTick; n++ {
 					var claimed bool
@@ -517,6 +517,7 @@ func (s *AutomaticScheduler) enqueueBloggerPoolTasks(ctx context.Context, cfg *c
 	}{
 		{domain.ScheduledTaskTypeBloggerPoolAdmission, cfg.Scheduler.BloggerPoolAdmission},
 		{domain.ScheduledTaskTypeBloggerPoolTrial, cfg.Scheduler.BloggerPoolTrial},
+		{domain.ScheduledTaskTypeBloggerPoolPolling, cfg.Scheduler.BloggerPoolPolling},
 	} {
 		if !daily.schedule.Enabled {
 			continue
@@ -797,6 +798,7 @@ var rerunnableTaskTypes = map[domain.ScheduledTaskType]bool{
 	domain.ScheduledTaskTypeBloggerPoolAdmission:   true,
 	domain.ScheduledTaskTypeBloggerPoolTrial:       true,
 	domain.ScheduledTaskTypeBloggerPoolReview:      true,
+	domain.ScheduledTaskTypeBloggerPoolPolling:     true,
 }
 
 func (s *AutomaticScheduler) notificationHandler(kind string) ScheduledTaskHandler {

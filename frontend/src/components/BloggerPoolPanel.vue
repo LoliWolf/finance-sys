@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ChevronDown, ChevronRight, Play, RefreshCw, UserPlus } from 'lucide-vue-next'
 import { api } from '../api/client'
-import type { PoolAccount, PoolAction, PoolActionResponse, PoolEvaluation, PoolOverview, PoolRunKind, PoolSource, PoolStatus } from '../api/types'
+import type { PoolAccount, PoolAction, PoolActionResponse, PoolEvaluation, PoolOverview, PoolPollingSource, PoolRunKind, PoolSource, PoolStatus } from '../api/types'
 import PoolSamples from './PoolSamples.vue'
 import StatePanel from './StatePanel.vue'
 import { formatDate, formatDateTime, formatInterval, formatNumber, formatPercent } from '../utils/format'
@@ -26,7 +26,7 @@ const actionLabels: Record<string, string> = {
   PROPOSE: '提出建议', UNSUBSCRIBE: '退订', BLACKLIST: '拉黑', DISMISS: '撤回建议', RESTORE: '重新试用', DESK_SYNC: '订阅台变更',
 }
 const originLabels: Record<string, string> = { LEGACY: '存量', DISCOVERY: '发现', MANUAL: '手动' }
-const runLabels: Record<PoolRunKind, string> = { discovery: '发现候选', admission: '准入验证', trial: '试用评估', review: '复审' }
+const runLabels: Record<PoolRunKind, string> = { discovery: '发现候选', admission: '准入验证', trial: '试用评估', review: '复审', polling: '巡检优先级' }
 const weekdays = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
 const overview = ref<PoolOverview | null>(null)
@@ -63,8 +63,16 @@ const schedule = computed(() => {
     value.admission.enabled ? `每天 ${clock(value.admission.hour, value.admission.minute)} 准入` : '',
     value.trial.enabled ? `每天 ${clock(value.trial.hour, value.trial.minute)} 试用评估` : '',
     value.review.enabled ? `${weekdays[value.review.weekday]} ${clock(value.review.hour, value.review.minute)} 复审` : '',
+    value.polling.enabled ? `每天 ${clock(value.polling.hour, value.polling.minute)} 巡检优先级` : '',
   ].filter(Boolean)
   return parts.length ? parts.join(' · ') : '定时任务未开启，可手动运行'
+})
+
+// The latest successful poll-priority run, per desk (runs come newest first).
+const polling = computed(() => {
+  const run = overview.value?.runs.find((item) => item.kind === 'polling' && item.status === 'SUCCEEDED')
+  const sources = (run?.output?.sources ?? []) as PoolPollingSource[]
+  return new Map(sources.filter((item) => !item.skipped).map((item) => [item.source, item]))
 })
 
 function toggle(group: Group, id: number) {
@@ -225,7 +233,7 @@ async function actOne(account: PoolAccount, action: PoolAction, label: string) {
         <div class="pool-toolbar-actions">
           <button class="button" type="button" :disabled="busy || loading" @click="load"><RefreshCw :size="15" :class="{ spin: loading }" />刷新</button>
           <button class="button" type="button" :disabled="busy || !overview.enabled" data-testid="pool-sync" @click="sync">同步订阅台</button>
-          <button v-for="kind in (['discovery', 'admission', 'trial', 'review'] as PoolRunKind[])" :key="kind" class="button" type="button" :disabled="busy || !overview.enabled" @click="run(kind)"><Play :size="14" />{{ runLabels[kind] }}</button>
+          <button v-for="kind in (['discovery', 'admission', 'trial', 'review', 'polling'] as PoolRunKind[])" :key="kind" class="button" type="button" :disabled="busy || !overview.enabled" @click="run(kind)"><Play :size="14" />{{ runLabels[kind] }}</button>
         </div>
       </section>
       <div v-if="notice" class="notice-banner" data-testid="pool-notice">{{ notice }}</div>
@@ -239,6 +247,9 @@ async function actOne(account: PoolAccount, action: PoolAction, label: string) {
           <ul>
             <li v-for="status in funnel" :key="status" :class="status.toLowerCase()"><span>{{ statusLabels[status] }}</span><b>{{ source.counts[status] || 0 }}</b></li>
           </ul>
+          <small v-if="polling.get(source.source)" class="muted" data-testid="pool-polling" title="订阅台巡检跟不上时，高频、标准、低频按 4:2:1 分配巡检次数">
+            巡检：高频 {{ polling.get(source.source)?.high }} · 标准 {{ polling.get(source.source)?.normal }} · 低频 {{ polling.get(source.source)?.low }}
+          </small>
           <small v-if="source.below_target" class="return-value negative">低于目标，发现任务会多找候选</small>
         </article>
       </section>

@@ -47,13 +47,14 @@ func TestBloggerPoolTaskTypesAreStable(t *testing.T) {
 		19: "BLOGGER_POOL_ADMISSION",
 		20: "BLOGGER_POOL_TRIAL",
 		21: "BLOGGER_POOL_REVIEW",
+		22: "BLOGGER_POOL_POLLING",
 	} {
 		if !value.Valid() || value.String() != want {
 			t.Fatalf("task type %d must be valid %s, got %s", value, want, value.String())
 		}
 	}
 	if ScheduledTaskTypeBloggerPoolDiscovery != 18 || ScheduledTaskTypeBloggerPoolAdmission != 19 ||
-		ScheduledTaskTypeBloggerPoolTrial != 20 || ScheduledTaskTypeBloggerPoolReview != 21 {
-		t.Fatal("blogger pool task types must stay 18-21")
+		ScheduledTaskTypeBloggerPoolTrial != 20 || ScheduledTaskTypeBloggerPoolReview != 21 || ScheduledTaskTypeBloggerPoolPolling != 22 {
+		t.Fatal("blogger pool task types must stay 18-22")
 	}
 }

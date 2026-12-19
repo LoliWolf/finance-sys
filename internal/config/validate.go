@@ -204,6 +204,7 @@ func Validate(cfg *Config) error {
 		for name, daily := range map[string]DailyTaskScheduleConfig{
 			"scheduler.blogger_pool_admission": cfg.Scheduler.BloggerPoolAdmission,
 			"scheduler.blogger_pool_trial":     cfg.Scheduler.BloggerPoolTrial,
+			"scheduler.blogger_pool_polling":   cfg.Scheduler.BloggerPoolPolling,
 		} {
 			if daily.Enabled {
 				validateDailySchedule(name, daily, require)
@@ -213,6 +214,9 @@ func Validate(cfg *Config) error {
 		if cfg.Scheduler.BloggerPoolDiscovery.Enabled {
 			require(len(cfg.BloggerPool.Discovery.Sources) > 0, "blogger_pool.discovery.sources must list a desk when scheduler.blogger_pool_discovery is enabled")
 			require(cfg.BloggerPool.Discovery.MaxRequests > 0, "blogger_pool.discovery.max_requests must be positive when scheduler.blogger_pool_discovery is enabled")
+		}
+		if cfg.Scheduler.BloggerPoolPolling.Enabled {
+			require(len(cfg.BloggerPool.Polling.Sources) > 0, "blogger_pool.polling.sources must list a desk when scheduler.blogger_pool_polling is enabled")
 		}
 	}
 	validateNotifications(cfg, require)
@@ -486,6 +490,24 @@ func validateBloggerPool(cfg *Config, require func(bool, string)) {
 	require(discovery.MaxCandidatesPerSource >= 0, "blogger_pool.discovery.max_candidates_per_source must not be negative")
 	if len(discovery.Sources) > 0 {
 		require(discovery.RunTimeoutMinutes >= 1 && discovery.RunTimeoutMinutes <= 600, "blogger_pool.discovery.run_timeout_minutes must be in [1,600]")
+	}
+
+	polling := pool.Polling
+	listed := map[string]struct{}{}
+	for _, key := range polling.Sources {
+		desk, known := bloggerPoolDesks[key]
+		require(known, fmt.Sprintf("blogger_pool.polling.sources has unknown desk %q (expected ths, eastmoney or xueqiu)", key))
+		_, repeated := listed[key]
+		require(!repeated, fmt.Sprintf("blogger_pool.polling.sources lists %q twice", key))
+		listed[key] = struct{}{}
+		if known {
+			require(desk(cfg).Enabled, fmt.Sprintf("external_documents.%s must be enabled when blogger_pool.polling.sources lists it", key))
+		}
+	}
+	if len(polling.Sources) > 0 {
+		require(polling.LookbackDays >= 1 && polling.LookbackDays <= 90, "blogger_pool.polling.lookback_days must be in [1,90]")
+		require(polling.HighMinRecommendedDocs >= 1, "blogger_pool.polling.high_min_recommended_docs must be at least 1")
+		require(polling.LowMinSubscribedDays >= 0 && polling.LowMinSubscribedDays <= 365, "blogger_pool.polling.low_min_subscribed_days must be in [0,365]")
 	}
 }
 

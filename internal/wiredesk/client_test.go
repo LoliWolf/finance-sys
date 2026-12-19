@@ -161,6 +161,35 @@ func TestSubscribeMarksThePoolAcksTheBaselineAndClassifiesConflicts(t *testing.T
 	require.ErrorIs(t, err, ErrAlreadySubscribed)
 }
 
+func TestSetPollPrioritiesSendsOneBatchAndReportsMissingSupport(t *testing.T) {
+	supported := true
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if !supported {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"unknown API endpoint"}`))
+			return
+		}
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/subscriptions/poll-priorities", r.URL.Path)
+		var body struct {
+			Items []PollPriority `json:"items"`
+		}
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		require.NoError(t, decoder.Decode(&body))
+		require.Equal(t, []PollPriority{{UserID: 9688305908969518, Priority: PollPriorityHigh, Note: "近 30 天出推荐的文章 23 篇"}, {UserID: 7, Priority: PollPriorityLow}}, body.Items)
+		_, _ = w.Write([]byte(`{"result":{"changed":1,"unchanged":0,"missing":[7]}}`))
+	}, "")
+	result, err := client.SetPollPriorities(context.Background(), []PollPriority{
+		{UserID: 9688305908969518, Priority: PollPriorityHigh, Note: "近 30 天出推荐的文章 23 篇"}, {UserID: 7, Priority: PollPriorityLow},
+	})
+	require.NoError(t, err)
+	require.Equal(t, PollPriorityResult{Changed: 1, Missing: []int64{7}}, result)
+	supported = false
+	_, err = client.SetPollPriorities(context.Background(), []PollPriority{{UserID: 7, Priority: PollPriorityLow}})
+	require.ErrorIs(t, err, ErrPollPriorityUnsupported)
+}
+
 func TestDiscoveryReturnsTheRunningRunAndReportsMissingSupport(t *testing.T) {
 	supported := true
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {

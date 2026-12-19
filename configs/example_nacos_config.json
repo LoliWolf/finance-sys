@@ -389,6 +389,11 @@
       "weekday": 1,
       "hour": 11,
       "minute": 30
+    },
+    "blogger_pool_polling": {
+      "enabled": false,
+      "hour": 12,
+      "minute": 0
     }
   },
   "notifications": {
@@ -474,6 +479,12 @@
       "max_requests": 200,
       "max_candidates_per_source": 30,
       "run_timeout_minutes": 90
+    },
+    "polling": {
+      "sources": [],
+      "lookback_days": 30,
+      "high_min_recommended_docs": 15,
+      "low_min_subscribed_days": 14
     }
   },
   "trading": {

@@ -114,6 +114,8 @@ var operationTasks = []operationTask{
 			return weeklyAsDaily(c.Scheduler.BloggerPoolReview)
 		},
 		bloggerPoolActive, func(c *config.Config) int { return c.Scheduler.BloggerPoolReview.Weekday }},
+	{domain.ScheduledTaskTypeBloggerPoolPolling, "blogger_pool_polling", "博主池巡检优先级", "pool",
+		func(c *config.Config) config.DailyTaskScheduleConfig { return c.Scheduler.BloggerPoolPolling }, bloggerPoolActive, nil},
 }
 
 func alwaysActive(*config.Config) bool { return true }

@@ -153,6 +153,7 @@ func Build(ctx context.Context) (*App, error) {
 		domain.ScheduledTaskTypeBloggerPoolAdmission: bloggerPoolService.HandleAdmissionTask,
 		domain.ScheduledTaskTypeBloggerPoolTrial:     bloggerPoolService.HandleTrialTask,
 		domain.ScheduledTaskTypeBloggerPoolReview:    bloggerPoolService.HandleReviewTask,
+		domain.ScheduledTaskTypeBloggerPoolPolling:   bloggerPoolService.HandlePollingTask,
 	} {
 		if err := scheduledTasks.RegisterHandler(taskType, handler); err != nil {
 			_ = dbConnectionClose(db)
