@@ -161,6 +161,32 @@ func TestSubscribeMarksThePoolAcksTheBaselineAndClassifiesConflicts(t *testing.T
 	require.ErrorIs(t, err, ErrAlreadySubscribed)
 }
 
+func TestSubscribeWaitsLongerThanOtherCallsAndListsOrigins(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The desk reads the account upstream before it answers.
+		time.Sleep(150 * time.Millisecond)
+		if r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(`{"subscription":{"id":70,"user_id":7,"enabled":true,"origin":"pool"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[{"id":70,"user_id":7,"enabled":true,"origin":"pool"},{"id":71,"user_id":8,"enabled":true,"origin":"manual"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := New("xueqiu desk", config.WireDeskDocumentSourceConfig{BaseURL: server.URL, RequestTimeoutMS: 50})
+	require.NoError(t, err)
+
+	subscription, err := client.Subscribe(context.Background(), 7, true)
+	require.NoError(t, err, "subscribing is not cut off by the general request timeout")
+	require.Equal(t, OriginPool, subscription.Origin)
+	_, err = client.Subscriptions(context.Background())
+	require.Error(t, err, "other calls keep the configured timeout")
+
+	client.http.Timeout = time.Second
+	subscriptions, err := client.Subscriptions(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []string{OriginPool, "manual"}, []string{subscriptions[0].Origin, subscriptions[1].Origin})
+}
+
 func TestSetPollPrioritiesSendsOneBatchAndReportsMissingSupport(t *testing.T) {
 	supported := true
 	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {

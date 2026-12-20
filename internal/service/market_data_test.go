@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"finance-sys/internal/domain/db_model"
 	"finance-sys/internal/marketdata"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 )
 
@@ -77,6 +80,37 @@ func TestRetryRetryableDBErrorRetriesDeadlock(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, 3, attempts)
+}
+
+func TestOnlyIdempotentDBWritesRetryBrokenConnections(t *testing.T) {
+	for _, broken := range []error{mysql.ErrInvalidConn, driver.ErrBadConn, fmt.Errorf("upsert: %w", mysql.ErrInvalidConn)} {
+		attempts := 0
+		err := retryRetryableDBError(context.Background(), 3, nil, func() error {
+			attempts++
+			return broken
+		})
+		require.ErrorIs(t, err, broken)
+		require.Equal(t, 1, attempts, "a write whose outcome is unknown must not be repeated by default")
+
+		attempts = 0
+		err = retryIdempotentDBWrite(context.Background(), 3, nil, func() error {
+			attempts++
+			if attempts < 3 {
+				return broken
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.Equal(t, 3, attempts)
+	}
+
+	attempts := 0
+	err := retryIdempotentDBWrite(context.Background(), 3, nil, func() error {
+		attempts++
+		return errors.New("Error 1062 (23000): Duplicate entry")
+	})
+	require.Error(t, err)
+	require.Equal(t, 1, attempts)
 }
 
 func TestAssociateStockDailyProviderRowsPersistsOnlyMatchedLocalSecurities(t *testing.T) {

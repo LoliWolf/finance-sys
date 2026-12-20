@@ -2,6 +2,7 @@ package dal
 
 import (
 	"context"
+	"slices"
 
 	"finance-sys/internal/domain/db_model"
 
@@ -37,14 +38,24 @@ func (*RecommendationEventEvidenceDML) QueryByEventID(ctx context.Context, db *g
 }
 
 func (*RecommendationEventEvidenceDML) QueryByEventIDs(ctx context.Context, db *gorm.DB, eventIDs []int64) ([]db_model.RecommendationEventEvidence, error) {
-	if len(eventIDs) == 0 {
-		return []db_model.RecommendationEventEvidence{}, nil
-	}
-	var models []db_model.RecommendationEventEvidence
-	if err := db.WithContext(ctx).
-		Where("recommendation_event_id IN ?", eventIDs).
-		Order("recommendation_event_id ASC, id ASC").
-		Find(&models).Error; err != nil {
+	// Sorted, de-duplicated batches keep the combined result in event, then
+	// evidence order without repeating an event across batches.
+	sorted := slices.Clone(eventIDs)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	models := []db_model.RecommendationEventEvidence{}
+	err := forEachIDBatch(sorted, func(batch []int64) error {
+		var rows []db_model.RecommendationEventEvidence
+		if err := db.WithContext(ctx).
+			Where("recommendation_event_id IN ?", batch).
+			Order("recommendation_event_id ASC, id ASC").
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		models = append(models, rows...)
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return models, nil

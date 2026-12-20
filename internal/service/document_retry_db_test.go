@@ -5,9 +5,12 @@ package service
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"testing"
 	"time"
 
+	"finance-sys/internal/config"
 	"finance-sys/internal/dal"
 	"finance-sys/internal/domain"
 	"finance-sys/internal/domain/db_model"
@@ -102,6 +105,44 @@ func TestDocumentRetryFailureRestoresFailedEvenAfterCancellation(t *testing.T) {
 	require.Equal(t, "FAILED", document.Status)
 	_, err = s.acquireDocumentAnalysis(1)
 	require.NoError(t, err)
+}
+
+type parsedTextParser struct{}
+
+func (parsedTextParser) Parse(context.Context, string, []byte, config.DocumentConfig) (domain.ParseRun, error) {
+	return domain.ParseRun{Status: domain.ParseRunStatusParsed, CleanedText: "source"}, nil
+}
+
+func TestAnalysisFailingBeforeAnyProgressLeavesDocumentRetryable(t *testing.T) {
+	s := retryTestService(t)
+	require.NoError(t, dal.Documents.UpdateStatusByID(context.Background(), s.db, 1, "INGESTED"))
+	s.runtime = config.NewRuntime(&config.Snapshot{Config: &config.Config{}})
+	s.parser = parsedTextParser{}
+	s.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	// The test schema has no parse_runs table, so the attempt fails at its
+	// first write, as it would on a dropped connection.
+	_, err := s.AnalyzeDocument(context.Background(), 1)
+	require.ErrorContains(t, err, "parse_runs")
+	document, err := dal.Documents.QueryMetadataByID(context.Background(), s.db, 1)
+	require.NoError(t, err)
+	require.Equal(t, "FAILED", document.Status)
+
+	_, err = s.retryFailedDocument(context.Background(), 1, nil, func(ctx context.Context, id int64, _ time.Time) ([]domain.CandidatePlan, error) {
+		return nil, dal.Documents.UpdateStatusByID(ctx, s.db, id, "PLANNED")
+	})
+	require.NoError(t, err)
+}
+
+func TestRestoreFailedAnalysisKeepsCompletedOutcomes(t *testing.T) {
+	for status, want := range map[string]string{"INGESTED": "FAILED", "ANALYZING": "FAILED", "PARSED": "FAILED", "PLANNED": "PLANNED", "INVALID": "INVALID"} {
+		s := retryTestService(t)
+		require.NoError(t, dal.Documents.UpdateStatusByID(context.Background(), s.db, 1, status))
+		require.NoError(t, dal.Documents.RestoreFailedAnalysis(context.Background(), s.db, 1))
+		document, err := dal.Documents.QueryMetadataByID(context.Background(), s.db, 1)
+		require.NoError(t, err)
+		require.Equal(t, want, document.Status, status)
+	}
 }
 
 func TestDocumentRetryTreatsNoValidRecommendationAsCompleted(t *testing.T) {

@@ -38,6 +38,9 @@ type fakePoolDesk struct {
 	deleted       []int64
 	acked         []int64
 	now           time.Time
+	// timeOut makes Subscribe create the subscription yet answer with a
+	// timeout, as when the desk finishes after the caller gave up.
+	timeOut map[int64]bool
 }
 
 func (d *fakePoolDesk) Subscriptions(context.Context) ([]wiredesk.Subscription, error) {
@@ -64,9 +67,12 @@ func (d *fakePoolDesk) Subscribe(_ context.Context, userID int64, ackBaseline bo
 	}
 	d.nextID++
 	subscription := wiredesk.Subscription{ID: 1000 + d.nextID, UserID: userID, ScreenName: fmt.Sprintf("用户%d", userID), Enabled: true,
-		FollowersCount: d.followers[userID], BaselineDone: !d.notSynced[userID], CreatedAt: d.now}
+		FollowersCount: d.followers[userID], BaselineDone: !d.notSynced[userID], CreatedAt: d.now, Origin: wiredesk.OriginPool}
 	d.subscriptions = append(d.subscriptions, subscription)
 	d.subscribed = append(d.subscribed, userID)
+	if d.timeOut[userID] {
+		return wiredesk.Subscription{}, fmt.Errorf("desk POST /api/subscriptions: %w", context.DeadlineExceeded)
+	}
 	return subscription, nil
 }
 
@@ -386,6 +392,64 @@ func TestPoolAdmissionSamplesCandidatesWithinBudget(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(domain.BloggerPoolStatusTrial), f.account(t, 205).Status)
 	require.Equal(t, string(domain.BloggerPoolStatusRejected), f.account(t, 206).Status, "no posts at all")
+}
+
+func TestPoolAdmissionSamplesASubscriptionThatOutlivedItsTimeout(t *testing.T) {
+	f := newPoolFixture(t)
+	ctx := context.Background()
+	desk := f.desks["ths"]
+	desk.subscriptions = []wiredesk.Subscription{{ID: 1, UserID: 100, Enabled: true, FollowersCount: 900, CreatedAt: f.now.AddDate(-1, 0, 0)}}
+	_, err := f.service.Sync(ctx) // imports the legacy pool
+	require.NoError(t, err)
+
+	at := *f.now
+	f.insert(t, db_model.BloggerPoolAccount{UserID: 301, Status: string(domain.BloggerPoolStatusCandidate), Origin: domain.BloggerPoolOriginDiscovery, CandidateAt: &at})
+	desk.followers[301] = 1000
+	desk.timeOut = map[int64]bool{301: true}
+	desk.articles[301] = []wiredesk.Article{samplePost(1, 301, "今天推荐一号股份", f.now.Add(-time.Hour))}
+
+	result, err := f.service.RunAdmission(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0, result.source("ths").Started)
+	require.Equal(t, domain.BloggerPoolRuleSubscribeFailed, latestDecision(t, f, 301).Rule)
+	require.NotNil(t, desk.subscription(301), "the desk finished the subscribe after the caller gave up")
+
+	// Any later sync sees the enabled subscription the pool made; it must not
+	// start a trial that skips the sample check.
+	_, err = f.service.Sync(ctx)
+	require.NoError(t, err)
+	waiting := f.account(t, 301)
+	require.Equal(t, string(domain.BloggerPoolStatusCandidate), waiting.Status)
+	require.Equal(t, desk.subscription(301).ID, *waiting.DeskSubscriptionID)
+
+	// The next admission adopts the subscription instead of subscribing again.
+	*f.now = f.now.Add(24 * time.Hour)
+	desk.timeOut = nil
+	result, err = f.service.RunAdmission(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.source("ths").Started)
+	require.Equal(t, []int64{301}, desk.subscribed, "subscribed once")
+	admitted := f.account(t, 301)
+	require.Equal(t, string(domain.BloggerPoolStatusTrial), admitted.Status)
+	require.Equal(t, domain.BloggerPoolRuleAdmitted, latestDecision(t, f, 301).Rule)
+	require.NotEmpty(t, f.analyzer.inputs, "the account was sampled")
+}
+
+func TestPoolSyncStartsTrialForSubscriptionMadeOnTheDesk(t *testing.T) {
+	f := newPoolFixture(t)
+	ctx := context.Background()
+	desk := f.desks["ths"]
+	desk.subscriptions = []wiredesk.Subscription{{ID: 1, UserID: 100, Enabled: true, FollowersCount: 900, CreatedAt: f.now.AddDate(-1, 0, 0)}}
+	_, err := f.service.Sync(ctx)
+	require.NoError(t, err)
+
+	at := *f.now
+	f.insert(t, db_model.BloggerPoolAccount{UserID: 302, Status: string(domain.BloggerPoolStatusCandidate), Origin: domain.BloggerPoolOriginDiscovery, CandidateAt: &at})
+	desk.subscriptions = append(desk.subscriptions, wiredesk.Subscription{ID: 2, UserID: 302, Enabled: true, FollowersCount: 900, CreatedAt: *f.now, Origin: "manual"})
+	_, err = f.service.Sync(ctx)
+	require.NoError(t, err)
+	require.Equal(t, string(domain.BloggerPoolStatusTrial), f.account(t, 302).Status)
+	require.Equal(t, domain.BloggerPoolRuleDeskEnabled, latestDecision(t, f, 302).Rule)
 }
 
 func latestDecision(t *testing.T, f *poolFixture, userID int64) db_model.BloggerPoolDecision {

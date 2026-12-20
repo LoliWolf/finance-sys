@@ -6,7 +6,15 @@ from app.request_budget import current_budget
 
 
 class StreamProtocolError(RuntimeError):
-    pass
+    """A stream that ended without a complete result.
+
+    ``retryable`` marks failures of the relay or the connection, where asking
+    again can succeed; invalid or truncated model output is not retryable.
+    """
+
+    def __init__(self, message: str, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 def read_chat_stream(response, deadline, set_timeout):
@@ -27,7 +35,7 @@ def read_chat_stream(response, deadline, set_timeout):
         if len(line) > 1024 * 1024 or wire_bytes > 64 * 1024 * 1024:
             raise StreamProtocolError("stream exceeds safety size limit")
         if not line:
-            raise StreamProtocolError("incomplete stream: missing [DONE]")
+            raise StreamProtocolError("incomplete stream: missing [DONE]", retryable=True)
         try:
             text = line.decode("utf-8").rstrip("\r\n")
         except UnicodeError as exc:
@@ -46,7 +54,7 @@ def read_chat_stream(response, deadline, set_timeout):
         try:
             event = json.loads(data)
             if not isinstance(event, dict) or event.get("error"):
-                raise StreamProtocolError("relay stream error event")
+                raise StreamProtocolError("relay stream error event", retryable=isinstance(event, dict))
             for choice in event.get("choices", []):
                 if choice.get("index", 0) != 0:
                     continue

@@ -194,7 +194,7 @@ func (a *ModelAnalyzer) analyzeChunk(ctx context.Context, cfg config.LLMConfig, 
 		}
 		lastErr = err
 		var protocolError *streamError
-		if ctx.Err() != nil || errors.As(err, &protocolError) {
+		if ctx.Err() != nil || (errors.As(err, &protocolError) && !protocolError.retryable) {
 			break
 		}
 		if a.logger != nil && attempt < attempts {

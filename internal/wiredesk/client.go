@@ -76,6 +76,8 @@ type Client struct {
 	baseURL *url.URL
 	token   string
 	http    *http.Client
+	// slowHTTP serves calls that make the desk read upstream first.
+	slowHTTP *http.Client
 }
 
 // New builds a client from the FinanceSys source config; name labels errors
@@ -93,11 +95,13 @@ func New(name string, cfg config.WireDeskDocumentSourceConfig) (*Client, error) 
 	if cfg.RequestTimeoutMS <= 0 {
 		return nil, fmt.Errorf("%s request_timeout_ms must be positive", name)
 	}
+	timeout := time.Duration(cfg.RequestTimeoutMS) * time.Millisecond
 	return &Client{
-		name:    name,
-		baseURL: base,
-		token:   strings.TrimSpace(cfg.APIToken),
-		http:    &http.Client{Timeout: time.Duration(cfg.RequestTimeoutMS) * time.Millisecond},
+		name:     name,
+		baseURL:  base,
+		token:    strings.TrimSpace(cfg.APIToken),
+		http:     &http.Client{Timeout: timeout},
+		slowHTTP: &http.Client{Timeout: max(timeout, subscribeTimeout)},
 	}, nil
 }
 
@@ -175,7 +179,18 @@ type Subscription struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	LastSuccessAt *time.Time `json:"last_success_at"`
 	LastError     string     `json:"last_error"`
+	// Origin is OriginPool for subscriptions the blogger pool made, otherwise
+	// "manual".
+	Origin string `json:"origin"`
 }
+
+// OriginPool marks a subscription the blogger pool made.
+const OriginPool = "pool"
+
+// subscribeTimeout bounds a subscribe call, which waits for the desk to read
+// the account upstream under the request spacing it shares with its polls; the
+// general request timeout is often shorter than that queue.
+const subscribeTimeout = 2 * time.Minute
 
 // Subscriptions lists every subscription, enabled or not.
 func (c *Client) Subscriptions(ctx context.Context) ([]Subscription, error) {
@@ -236,8 +251,8 @@ func (c *Client) Subscribe(ctx context.Context, userID int64, ackBaseline bool) 
 	var response struct {
 		Subscription *Subscription `json:"subscription"`
 	}
-	body := map[string]any{"user_id": userID, "ack_baseline": ackBaseline, "origin": "pool"}
-	if err := c.do(ctx, http.MethodPost, "/api/subscriptions", nil, body, &response); err != nil {
+	body := map[string]any{"user_id": userID, "ack_baseline": ackBaseline, "origin": OriginPool}
+	if err := c.doWith(ctx, c.slowHTTP, http.MethodPost, "/api/subscriptions", nil, body, &response); err != nil {
 		return Subscription{}, conflictError(err)
 	}
 	if response.Subscription == nil {
@@ -488,6 +503,10 @@ func (c *Client) AddToBlacklist(ctx context.Context, items []BlacklistItem) (Bla
 }
 
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, body any, out any) error {
+	return c.doWith(ctx, c.http, method, path, query, body, out)
+}
+
+func (c *Client) doWith(ctx context.Context, client *http.Client, method, path string, query url.Values, body any, out any) error {
 	target := *c.baseURL
 	target.Path = strings.TrimRight(target.Path, "/") + path
 	target.RawQuery = query.Encode()
@@ -510,7 +529,7 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s %s %s: %w", c.name, method, path, err)
 	}
