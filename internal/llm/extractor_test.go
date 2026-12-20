@@ -386,6 +386,47 @@ func TestValidateIntentAcceptsMVPTradeIntent(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestModelAnalyzerRetriesRelayStreamErrorButNotTruncatedOutput(t *testing.T) {
+	final := `{"plans":[{"analyst":"Alice","institution":"Research","symbol":"000001","direction":"LONG","reference_price":12.3,"thesis":"估值修复","evidence":[{"chunk_index":0,"text":"推荐 000001.SZ，现价 12.3 元"}],"risks":["波动加剧"],"confidence":0.74}]}`
+	finalEvent, err := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]string{"content": final}, "finish_reason": "stop"}}})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name         string
+		firstStream  string
+		wantAttempts int32
+		wantErr      bool
+	}{
+		{"relay error event", "data: {\"error\":{\"message\":\"upstream overloaded\"}}\n\n", 2, false},
+		{"truncated output", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				if attempts.Add(1) == 1 {
+					_, _ = w.Write([]byte(tc.firstStream))
+					return
+				}
+				_, _ = w.Write([]byte("data: " + string(finalEvent) + "\n\ndata: [DONE]\n\n"))
+			}))
+			defer server.Close()
+
+			analyzer := llm.NewModelAnalyzer(testStreamRuntime(server.URL, 2), telemetry.NewLogger(string(config.LogLevelError)))
+			intents, err := analyzer.Analyze(context.Background(), domain.Document{Title: "日报", Author: "Alice", Institution: "Research"}, domain.ParseRun{
+				CleanedText: "推荐 000001.SZ，现价 12.3 元。",
+				Chunks:      []domain.Chunk{{Index: 0, Text: "推荐 000001.SZ，现价 12.3 元。"}},
+			})
+			require.Equal(t, tc.wantAttempts, attempts.Load())
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, intents, 1)
+		})
+	}
+}
+
 func testRuntime(endpoint string, maxRetries int) *config.Runtime {
 	return config.NewRuntime(&config.Snapshot{
 		Config: &config.Config{
@@ -400,4 +441,10 @@ func testRuntime(endpoint string, maxRetries int) *config.Runtime {
 			},
 		},
 	})
+}
+
+func testStreamRuntime(endpoint string, maxRetries int) *config.Runtime {
+	cfg := *testRuntime(endpoint, maxRetries).Config()
+	cfg.LLM.Stream = true
+	return config.NewRuntime(&config.Snapshot{Config: &cfg})
 }

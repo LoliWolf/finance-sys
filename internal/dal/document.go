@@ -33,8 +33,12 @@ func (*DocumentDML) ClaimFailedAnalysis(ctx context.Context, db *gorm.DB, id int
 	return result.RowsAffected == 1, result.Error
 }
 
+// RestoreFailedAnalysis marks an interrupted analysis FAILED so it can be
+// retried. INGESTED is included because an attempt can fail before it records
+// any progress, for example on a dropped database connection; leaving such a
+// document INGESTED would hide it from the retry entry points.
 func (*DocumentDML) RestoreFailedAnalysis(ctx context.Context, db *gorm.DB, id int64) error {
-	return db.WithContext(ctx).Model(&db_model.Document{}).Where("id = ? AND status IN ?", id, []string{"ANALYZING", "PARSED"}).
+	return db.WithContext(ctx).Model(&db_model.Document{}).Where("id = ? AND status IN ?", id, []string{"INGESTED", "ANALYZING", "PARSED"}).
 		Updates(map[string]any{"status": "FAILED", "updated_at": gorm.Expr("CURRENT_TIMESTAMP")}).Error
 }
 

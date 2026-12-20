@@ -357,6 +357,10 @@ func (s *BloggerPoolService) syncSource(ctx context.Context, cfg *config.Config,
 			change = &poolChange{action: domain.BloggerPoolActionDeskSync, to: domain.BloggerPoolStatusBlacklisted, rule: domain.BloggerPoolRuleBlacklisted, reason: "订阅台黑名单", set: clearProposal(set)}
 		case !blacklisted && !subscription.Enabled && status.Subscribed():
 			change = &poolChange{action: domain.BloggerPoolActionDeskSync, to: domain.BloggerPoolStatusUnsubscribed, rule: domain.BloggerPoolRuleDeskDisabled, reason: "在订阅台暂停了订阅", set: clearProposal(set)}
+		case !blacklisted && subscription.Enabled && status == domain.BloggerPoolStatusCandidate && subscription.Origin == wiredesk.OriginPool:
+			// The pool's own subscribe outlived its timeout on the desk. The
+			// next admission adopts the subscription and samples the account;
+			// starting a trial here would skip that check.
 		case !blacklisted && subscription.Enabled && !status.Subscribed():
 			change = deskReenabled(account, subscription, now, trialDays, set)
 		}

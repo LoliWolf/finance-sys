@@ -52,15 +52,22 @@ func (*RecommendationEventWindowMetricDML) QueryByEventIDAndSource(ctx context.C
 }
 
 func (*RecommendationEventWindowMetricDML) QueryByEventIDsAndSource(ctx context.Context, db *gorm.DB, eventIDs []int64, source string) ([]db_model.RecommendationEventWindowMetric, error) {
-	if len(eventIDs) == 0 {
-		return []db_model.RecommendationEventWindowMetric{}, nil
+	models := []db_model.RecommendationEventWindowMetric{}
+	err := forEachIDBatch(eventIDs, func(batch []int64) error {
+		var rows []db_model.RecommendationEventWindowMetric
+		if err := db.WithContext(ctx).
+			Where("recommendation_event_id IN ?", batch).
+			Where("quote_source = ?", source).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		models = append(models, rows...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	var models []db_model.RecommendationEventWindowMetric
-	err := db.WithContext(ctx).
-		Where("recommendation_event_id IN ?", eventIDs).
-		Where("quote_source = ?", source).
-		Find(&models).Error
-	return models, err
+	return models, nil
 }
 
 func (*RecommendationEventWindowMetricDML) QueryByParam(ctx context.Context, db *gorm.DB, param QueryParam) ([]db_model.RecommendationEventWindowMetric, error) {

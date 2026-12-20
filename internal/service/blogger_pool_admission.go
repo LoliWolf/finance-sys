@@ -219,16 +219,27 @@ func (s *BloggerPoolService) startVerification(ctx context.Context, cfg *config.
 	}
 	subscription, err := desk.Subscribe(ctx, candidate.UserID, true)
 	if errors.Is(err, wiredesk.ErrAlreadySubscribed) {
-		// A paused subscription left from an earlier round is replaced, so the
-		// new one ACKs its first posts; an enabled one was made on the desk
-		// since the sync, and the next sync starts its trial.
-		var replaced bool
-		if replaced, err = s.replacePausedSubscription(ctx, desk, candidate.UserID); err == nil {
-			if !replaced {
+		var existing *wiredesk.Subscription
+		if existing, err = deskSubscriptionOf(ctx, desk, candidate.UserID); err == nil {
+			switch {
+			case existing != nil && existing.Enabled && existing.Origin == wiredesk.OriginPool:
+				// An earlier subscribe of the pool that outlived its timeout;
+				// the desk made it with the first posts ACKed, so adopt it.
+				subscription = *existing
+			case existing != nil && existing.Enabled:
+				// Made on the desk by hand since the sync; the next sync starts its trial.
 				summary.addError(fmt.Sprintf("%d 已在订阅台订阅，等下次同步转为试用", candidate.UserID))
 				return false, nil
+			default:
+				// A paused subscription left from an earlier round is replaced,
+				// so the new one ACKs its first posts.
+				if existing != nil {
+					err = desk.DeleteSubscription(ctx, existing.ID, true)
+				}
+				if err == nil {
+					subscription, err = desk.Subscribe(ctx, candidate.UserID, true)
+				}
 			}
-			subscription, err = desk.Subscribe(ctx, candidate.UserID, true)
 		}
 	}
 	switch {
@@ -258,23 +269,18 @@ func (s *BloggerPoolService) startVerification(ctx context.Context, cfg *config.
 	return true, err
 }
 
-// replacePausedSubscription deletes the user's paused desk subscription
-// (and its stored posts); replaced is false when the subscription is enabled.
-func (s *BloggerPoolService) replacePausedSubscription(ctx context.Context, desk poolDesk, userID int64) (bool, error) {
+// deskSubscriptionOf returns the user's desk subscription, or nil without one.
+func deskSubscriptionOf(ctx context.Context, desk poolDesk, userID int64) (*wiredesk.Subscription, error) {
 	subscriptions, err := desk.Subscriptions(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	for _, subscription := range subscriptions {
-		if subscription.UserID != userID {
-			continue
+		if subscription.UserID == userID {
+			return &subscription, nil
 		}
-		if subscription.Enabled {
-			return false, nil
-		}
-		return true, desk.DeleteSubscription(ctx, subscription.ID, true)
 	}
-	return true, nil
+	return nil, nil
 }
 
 // awaitBaselines polls the desks until every verifying account's first sync

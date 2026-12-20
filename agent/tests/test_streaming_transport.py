@@ -54,6 +54,57 @@ def test_production_stream_rejects_incomplete_and_error_output(events):
     assert "secret" not in str(error.value)
 
 
+@pytest.mark.parametrize("events,retryable", [
+    ([{"error": {"message": "upstream overloaded"}}], True),
+    ([{"choices": [{"delta": {"content": "partial"}}]}], True),
+    ([{"choices": [{"delta": {}, "finish_reason": "length"}]}, "[DONE]"], False),
+    (["[1]"], False),
+    (["not-json"], False),
+])
+def test_stream_errors_mark_only_relay_and_connection_failures_retryable(events, retryable):
+    with pytest.raises(StreamProtocolError) as error:
+        read_chat_stream(io.BytesIO(wire(events)), time.monotonic()+1, lambda *args: None)
+    assert error.value.retryable is retryable
+
+
+class _StreamFailingClient:
+    def __init__(self, failures):
+        self.failures = list(failures)
+        self.calls = 0
+
+    def post(self, *args, **kwargs):
+        from app.http_client import StdlibHTTPResponse
+        self.calls += 1
+        if self.failures:
+            raise self.failures.pop(0)
+        final = json.dumps({"author": "研究员", "raw_intents": []}, ensure_ascii=False)
+        return StdlibHTTPResponse(status_code=200, text=json.dumps({"choices": [{"message": {"content": final}, "finish_reason": "stop"}]}))
+
+
+def test_relay_stream_error_event_is_retried_within_max_retries():
+    http = _StreamFailingClient([StreamProtocolError("relay stream error event", retryable=True)])
+    client = LLMClient(AgentSettings(llm=LLMSettings(enabled=True, stream=True, endpoint="http://test", model="test", timeout_ms=2000, max_retries=1)), http, sleep=lambda _: None)
+    result = client.extract_document("source", 20)
+    assert result.author == "研究员"
+    assert http.calls == 2
+
+
+def test_relay_stream_error_event_fails_after_retry_budget():
+    http = _StreamFailingClient([StreamProtocolError("relay stream error event", retryable=True) for _ in range(3)])
+    client = LLMClient(AgentSettings(llm=LLMSettings(enabled=True, stream=True, endpoint="http://test", model="test", timeout_ms=2000, max_retries=1)), http, sleep=lambda _: None)
+    with pytest.raises(RuntimeError, match="failed after 2 attempts: relay stream error event"):
+        client.extract_document("source", 20)
+    assert http.calls == 2
+
+
+def test_truncated_stream_output_is_not_retried():
+    http = _StreamFailingClient([StreamProtocolError("incomplete model output: finish_reason is not stop")])
+    client = LLMClient(AgentSettings(llm=LLMSettings(enabled=True, stream=True, endpoint="http://test", model="test", timeout_ms=2000, max_retries=2)), http, sleep=lambda _: None)
+    with pytest.raises(StreamProtocolError):
+        client.extract_document("source", 20)
+    assert http.calls == 1
+
+
 def test_retry_budget_is_shared(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr("app.llm_client.time.monotonic", lambda: clock[0])

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"finance-sys/internal/domain/db_model"
 	"finance-sys/internal/marketdata"
 
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 )
 
@@ -553,6 +555,23 @@ func runConcurrent[T any](ctx context.Context, items []T, concurrency int, handl
 }
 
 func retryRetryableDBError(ctx context.Context, maxAttempts int, logger *slog.Logger, op func() error) error {
+	return retryDBOperation(ctx, maxAttempts, logger, isRetryableDBTransactionError, op)
+}
+
+// retryIdempotentDBWrite also retries a connection that broke mid-statement.
+// Whether such a statement took effect is unknown, so op must be safe to
+// repeat, such as an upsert addressed by its business key.
+func retryIdempotentDBWrite(ctx context.Context, maxAttempts int, logger *slog.Logger, op func() error) error {
+	return retryDBOperation(ctx, maxAttempts, logger, func(err error) bool {
+		return isRetryableDBTransactionError(err) || isBrokenDBConnectionError(err)
+	}, op)
+}
+
+func isBrokenDBConnectionError(err error) bool {
+	return errors.Is(err, mysql.ErrInvalidConn) || errors.Is(err, driver.ErrBadConn)
+}
+
+func retryDBOperation(ctx context.Context, maxAttempts int, logger *slog.Logger, retryable func(error) bool, op func() error) error {
 	if maxAttempts <= 0 {
 		maxAttempts = 1
 	}
@@ -560,7 +579,7 @@ func retryRetryableDBError(ctx context.Context, maxAttempts int, logger *slog.Lo
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if err := op(); err != nil {
 			lastErr = err
-			if !isRetryableDBTransactionError(err) || attempt == maxAttempts {
+			if !retryable(err) || attempt == maxAttempts {
 				return err
 			}
 			if logger != nil {

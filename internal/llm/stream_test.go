@@ -32,3 +32,20 @@ func TestChatStreamRejectsTruncationAndErrorEvents(t *testing.T) {
 		require.NotContains(t, err.Error(), "secret")
 	}
 }
+
+func TestChatStreamMarksOnlyRelayAndConnectionFailuresRetryable(t *testing.T) {
+	for _, tc := range []struct {
+		source    string
+		retryable bool
+	}{
+		{"data: {\"error\":{\"message\":\"upstream overloaded\"}}\n\n", true},
+		{"data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n", true},
+		{"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n", false},
+		{"data: not-json\n\n", false},
+	} {
+		_, err := readChatStream(strings.NewReader(tc.source))
+		var protocolError *streamError
+		require.ErrorAs(t, err, &protocolError)
+		require.Equal(t, tc.retryable, protocolError.retryable, tc.source)
+	}
+}

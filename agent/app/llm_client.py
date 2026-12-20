@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
+from app.chat_stream import StreamProtocolError
 from app.config import AgentSettings, get_settings
 from app.http_client import HTTPTransportError, StdlibHTTPClient, redact_secrets
 from app.request_budget import RequestCancelled, current_budget, remaining_timeout
@@ -117,12 +118,7 @@ class LLMClient:
                 break
             used_attempts = attempt
             try:
-                response = self.http_client.post(
-                    self.llm.endpoint,
-                    json=payload,
-                    headers=headers,
-                    timeout=remaining,
-                )
+                response = self._post_chat(payload, headers, remaining)
                 response_text = response.text.strip()
                 if response.status_code < 200 or response.status_code >= 300:
                     safe_response_text = redact_secrets(
@@ -163,6 +159,21 @@ class LLMClient:
                     self._sleep(delay)
 
         raise RuntimeError(f"llm extraction failed after {used_attempts} attempts: {last_error}")
+
+    def _post_chat(self, payload: Dict[str, Any], headers: Dict[str, str], timeout: float):
+        try:
+            return self.http_client.post(
+                self.llm.endpoint,
+                json=payload,
+                headers=headers,
+                timeout=timeout,
+            )
+        except StreamProtocolError as exc:
+            # A relay error event or a stream cut short is a transient upstream
+            # failure; it shares the configured retry budget with HTTP errors.
+            if exc.retryable:
+                raise _RetryableLLMError(str(exc)) from exc
+            raise
 
 
 class _RetryableLLMError(Exception):

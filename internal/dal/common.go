@@ -10,6 +10,22 @@ import (
 
 var ErrNotFound = errors.New("dal: not found")
 
+// idQueryBatchSize bounds the IDs bound into one IN clause: MySQL rejects a
+// prepared statement with more than 65535 placeholders, and callers such as
+// the daily evaluation pass every unfinished event at once.
+const idQueryBatchSize = 1000
+
+// forEachIDBatch calls fn with consecutive slices of at most idQueryBatchSize
+// IDs, stopping at the first error.
+func forEachIDBatch(ids []int64, fn func(batch []int64) error) error {
+	for start := 0; start < len(ids); start += idQueryBatchSize {
+		if err := fn(ids[start:min(start+idQueryBatchSize, len(ids))]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type Condition struct {
 	Query string
 	Args  []any

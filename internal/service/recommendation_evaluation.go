@@ -292,11 +292,15 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 		if len(pendingUpserts) == 0 {
 			return nil
 		}
-		if err := dal.RecommendationEventWindowMetrics.UpsertBatch(ctx, s.db, pendingUpserts); err != nil {
+		if err := retryIdempotentDBWrite(ctx, 3, s.logger, func() error {
+			return dal.RecommendationEventWindowMetrics.UpsertBatch(ctx, s.db, pendingUpserts)
+		}); err != nil {
 			return err
 		}
 		pendingUpserts = pendingUpserts[:0]
-		return s.persistProgress(ctx, runID, progress)
+		return retryIdempotentDBWrite(ctx, 3, s.logger, func() error {
+			return s.persistProgress(ctx, runID, progress)
+		})
 	}
 
 	for _, event := range events {
