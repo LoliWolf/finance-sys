@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +40,8 @@ func (s *Server) handleSignalsToday(w http.ResponseWriter, r *http.Request) {
 
 // handleSignalBacktest takes date_from/date_to (signal days), hold_days,
 // benchmark, the replay overrides top_n, ranking_lookback_days and
-// min_bloggers (omitted values keep the configured rules), and a candidate
+// min_bloggers (omitted values keep the configured rules), include_limit_up
+// (true/1 keeps chased limit-ups in the replay and the pool), and a candidate
 // rule: rule_max_pre_return_5d and rule_max_volume_ratio (ratios),
 // rule_max_bloggers, rule_first_mention (true/1), rule_sources (comma
 // separated source keys) and rule_participation (comma separated
@@ -75,13 +77,13 @@ func (s *Server) handleSignalBacktest(w http.ResponseWriter, r *http.Request) {
 		}
 		*target = &value
 	}
-	switch raw := strings.ToLower(strings.TrimSpace(values.Get("rule_first_mention"))); raw {
-	case "", "0", "false":
-	case "1", "true":
-		request.Rule.FirstMentionOnly = true
-	default:
-		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid rule_first_mention %q, expected true or false", raw))
-		return
+	for name, target := range map[string]*bool{"rule_first_mention": &request.Rule.FirstMentionOnly, "include_limit_up": &request.IncludeLimitUp} {
+		value, err := signalQueryBool(values, name)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		*target = value
 	}
 	for _, source := range strings.Split(values.Get("rule_sources"), ",") {
 		if source = strings.ToLower(strings.TrimSpace(source)); source != "" {
@@ -169,4 +171,16 @@ func parseSignalDates(r *http.Request, from **time.Time, to **time.Time) error {
 		*target = &value
 	}
 	return nil
+}
+
+// signalQueryBool reads an optional true/false (or 1/0) query flag.
+func signalQueryBool(values url.Values, name string) (bool, error) {
+	switch raw := strings.ToLower(strings.TrimSpace(values.Get(name))); raw {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("invalid %s %q, expected true or false", name, raw)
+	}
 }

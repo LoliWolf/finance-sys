@@ -162,6 +162,10 @@ func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
 			VALUES(?,?,0,1,?,?,'','STOCK','SH','','','LONG',?,1,'READY','','','TUSHARE','v4',?,?,?,?,?)`, metric.id, metric.id, metric.symbol, metric.symbol, day(metric.date), day(metric.entry), day(metric.entry), metric.ret, metric.ret-0.001, metric.ret > 0).Error)
 	}
 	insertTurnoverRun(t, s, 1000, "600001.SH", "2026-12-02", 22, 300)
+	// The benchmark's bars mark the sessions; 600001 closed at its up limit
+	// on 12-02, the session before its 12-03 entry.
+	insertTurnoverRun(t, s, 2000, "510300.SH", "2026-12-04", 30, 100)
+	require.NoError(t, s.db.Exec(`UPDATE stock_daily_quotes SET pre_close_price = 12.32, high_price = 13.55, close_price = 13.55 WHERE ts_code = '600001.SH' AND trade_date = ?`, day("2026-12-02")).Error)
 
 	report, err := s.SignalFeatures(context.Background(), SignalFeatureFilter{DateFrom: day("2026-12-01"), DateTo: day("2026-12-05"), WindowDays: 1, AssetType: "A_SHARE",
 		ConsensusLookbackDays: 3, FirstMentionDays: 30, RankingWindowDays: 5, RankingLookbackDays: 30})
@@ -199,12 +203,49 @@ func TestSignalFeaturesBucketEachSymbolOncePerEntry(t *testing.T) {
 	require.Equal(t, 3, buckets["industry_heat"]["最热前 5"].SignalCount)
 	require.Equal(t, 1, buckets["volume_ratio"]["3 倍以上"].SignalCount, "the last bar before the entry traded 3x")
 	require.Equal(t, 2, buckets["volume_ratio"]["数据不足"].SignalCount)
+	require.Equal(t, 1, buckets["limit_up"]["收盘涨停"].SignalCount, "12.32 × 1.1 rounds to 13.55")
+	require.Equal(t, 2, buckets["limit_up"]["无法判断"].SignalCount, "600002 and 600003 have no bars")
 	require.Equal(t, 3, buckets["blogger_record"]["无记录"].SignalCount)
 	require.InDelta(t, 2.0/3, *report.Overall.WinRate, 1e-8)
 
 	_, err = s.SignalFeatures(context.Background(), SignalFeatureFilter{DateFrom: day("2026-12-01"), DateTo: day("2026-12-05"), WindowDays: 1, AssetType: "BOND",
 		ConsensusLookbackDays: 3, FirstMentionDays: 30, RankingWindowDays: 5, RankingLookbackDays: 30})
 	require.ErrorIs(t, err, ErrInvalidFilter)
+}
+
+// A push judges the last session before the open it buys at: one sent before
+// 09:30 buys that day's open, one sent later the next session's.
+func TestLimitUpsJudgeTheSessionBeforeTheBuy(t *testing.T) {
+	s := signalFixture(t)
+	require.NoError(t, s.db.Exec(`INSERT INTO security_master(ts_code,name,sector_type,asset_type) VALUES('600001.SH','一号','','STOCK'),('510500.SH','中证500ETF','','ETF')`).Error)
+	insertTurnoverRun(t, s, 1000, "600001.SH", "2026-12-02", 22, 100)
+	insertTurnoverRun(t, s, 2000, "510300.SH", "2026-12-04", 30, 100)
+	insertTurnoverRun(t, s, 3000, "510500.SH", "2026-12-02", 22, 100)
+	require.NoError(t, s.db.Exec(`UPDATE stock_daily_quotes SET pre_close_price = 12.32, high_price = 13.55, close_price = 13.20 WHERE ts_code = '600001.SH' AND trade_date = ?`, day("2026-12-02")).Error)
+	ctx := context.Background()
+	at := func(value string) time.Time {
+		parsed, err := time.ParseInLocation("2006-01-02 15:04", value, config.ChinaLocation)
+		require.NoError(t, err)
+		return parsed
+	}
+	codes := []string{"600001.sh", "510500.SH", "BK0001.DC"}
+
+	morning, err := s.LimitUps(ctx, codes, at("2026-12-03 08:30"))
+	require.NoError(t, err)
+	require.Equal(t, map[string]LimitUp{"600001.SH": LimitUpTouched, "510500.SH": LimitUpUnknown, "BK0001.DC": LimitUpUnknown}, morning)
+	afternoon, err := s.LimitUps(ctx, codes, at("2026-12-02 10:00"))
+	require.NoError(t, err)
+	require.Equal(t, LimitUpTouched, afternoon["600001.SH"], "bought at the 12-03 open too")
+	before, err := s.LimitUps(ctx, codes, at("2026-12-02 08:30"))
+	require.NoError(t, err)
+	require.Equal(t, LimitUpNone, before["600001.SH"], "the 12-01 session rose 1%")
+	stale, err := s.LimitUps(ctx, codes, at("2026-12-04 08:30"))
+	require.NoError(t, err)
+	require.Equal(t, LimitUpUnknown, stale["600001.SH"], "no bar on 12-03")
+
+	s.runtime.Config().Evaluation.RecommendationPerformance.BenchmarkTSCode = ""
+	_, err = s.LimitUps(ctx, codes, at("2026-12-03 08:30"))
+	require.ErrorContains(t, err, "benchmark_ts_code")
 }
 
 // A candidate rule judges each position by the recommendations that existed

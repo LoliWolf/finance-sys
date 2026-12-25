@@ -42,6 +42,7 @@ type notificationStats interface {
 	BloggerRankings(context.Context, stats.Filter) (*stats.BloggerRankingResponse, error)
 	ConsensusCandidates(context.Context, time.Time, time.Time, int) ([]stats.ConsensusCandidate, error)
 	RecentRecommendations(context.Context, []int64, time.Time, string) ([]stats.RecentRecommendation, error)
+	LimitUps(context.Context, []string, time.Time) (map[string]stats.LimitUp, error)
 }
 
 // deliveryLedger answers which item keys of a kind went out since a time;
@@ -95,6 +96,8 @@ type NotificationItem struct {
 	RecommendationEventID int64  `json:"recommendation_event_id,omitempty"`
 	RecommendDate         string `json:"recommend_date,omitempty"`
 	BloggerCount          int    `json:"blogger_count,omitempty"`
+	// LimitUp marks an item left out for chasing: CLOSED or TOUCHED.
+	LimitUp string `json:"limit_up,omitempty"`
 	// deliveries are the ledger rows recorded when the message goes out; a
 	// symbol a blogger repeated on several days is one line but many keys.
 	deliveries []deliveryKey
@@ -134,7 +137,10 @@ type NotificationResult struct {
 	Items          []NotificationItem    `json:"items"`
 	TruncatedCount int                   `json:"truncated_count"`
 	Bloggers       []NotificationBlogger `json:"bloggers,omitempty"`
-	message        ntfy.Message
+	// LimitUpItems were new but left out because their last session before
+	// the buy closed at or touched the up limit; they stay undelivered.
+	LimitUpItems []NotificationItem `json:"limit_up_items,omitempty"`
+	message      ntfy.Message
 }
 
 // Run builds the digest of one kind and, unless dryRun, publishes it and
@@ -225,11 +231,36 @@ func (s *NotificationService) consensusDigest(ctx context.Context, cfg *config.C
 			pending = append(pending, candidate)
 		}
 	}
+	if consensus.ExcludeLimitUp && len(pending) > 0 {
+		codes := make([]string, 0, len(pending))
+		for _, candidate := range pending {
+			codes = append(codes, candidate.TSCode)
+		}
+		states, err := s.stats.LimitUps(ctx, codes, now)
+		if err != nil {
+			return nil, err
+		}
+		kept := make([]stats.ConsensusCandidate, 0, len(pending))
+		for _, candidate := range pending {
+			if state := states[strings.ToUpper(candidate.TSCode)]; state.Chase() {
+				result.LimitUpItems = append(result.LimitUpItems, NotificationItem{
+					Symbol: candidate.TSCode, SecurityName: candidate.SecurityName, BloggerCount: candidate.BloggerCount,
+					RecommendDate: candidate.LatestRecommendDate.Format(time.DateOnly), LimitUp: string(state),
+				})
+				continue
+			}
+			kept = append(kept, candidate)
+		}
+		pending = kept
+	}
 	if len(pending) == 0 {
 		result.SkipReason = "NOTHING_NEW"
 		return result, nil
 	}
 	body := newMessageBody(fmt.Sprintf("近 %d 天有 %d 只标的新获 %d 位以上博主同时看多：", consensus.LookbackDays, len(pending), consensus.MinBloggers))
+	if len(result.LimitUpItems) > 0 {
+		body.add(limitUpNote(result.LimitUpItems))
+	}
 	for index, candidate := range pending {
 		line := fmt.Sprintf("%d. %s · %d 位：%s", len(result.Items)+1, securityLabel(candidate.SecurityName, candidate.TSCode, candidate.AssetType), candidate.BloggerCount, joinNames(candidate.BloggerNames, 3))
 		if len(result.Items) >= consensus.MaxItems || !body.add(line) {
@@ -325,6 +356,33 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 		}
 		group.item.deliveries = append(group.item.deliveries, deliveryKey{itemKey: recommendation.DedupeKey, eventID: recommendation.RecommendationEventID})
 	}
+	if top.ExcludeLimitUp && len(groupsByBlogger) > 0 {
+		var codes []string
+		for _, groups := range groupsByBlogger {
+			for _, group := range groups {
+				codes = append(codes, group.item.Symbol)
+			}
+		}
+		states, err := s.stats.LimitUps(ctx, codes, now)
+		if err != nil {
+			return nil, err
+		}
+		// Ranking order keeps the left-out list stable.
+		for _, ranked := range ranking.Items {
+			groups := groupsByBlogger[ranked.BloggerID]
+			kept := make([]*symbolGroup, 0, len(groups))
+			for _, group := range groups {
+				if state := states[strings.ToUpper(group.item.Symbol)]; state.Chase() {
+					item := group.item
+					item.BloggerName, item.LimitUp, item.deliveries = ranked.BloggerName, string(state), nil
+					result.LimitUpItems = append(result.LimitUpItems, item)
+					continue
+				}
+				kept = append(kept, group)
+			}
+			groupsByBlogger[ranked.BloggerID] = kept
+		}
+	}
 	pendingCount := 0
 	needs := make([]int, 0, len(ranking.Items))
 	for _, item := range ranking.Items {
@@ -356,6 +414,9 @@ func (s *NotificationService) topBloggerDigest(ctx context.Context, cfg *config.
 	intro := fmt.Sprintf("近 %d 天文章的 %d 日文章胜率前 %d 位（篇数多、胜率高者优先，%s）：", top.RankingLookbackDays, top.WindowDays, top.TopN, threshold)
 	render := func(shown []int) string {
 		lines := []string{intro}
+		if len(result.LimitUpItems) > 0 {
+			lines = append(lines, limitUpNote(result.LimitUpItems))
+		}
 		for index, blogger := range result.Bloggers {
 			header := fmt.Sprintf("%d. %s · 文章胜率 %s（%d/%d 篇） · 推荐胜率 %s（%d/%d）", blogger.Rank, blogger.BloggerName,
 				percentText(blogger.ArticleWinRate), blogger.ArticleWinCount, blogger.EvaluatedArticleCount,
@@ -445,6 +506,16 @@ func shareEvenly(needs []int, total int) []int {
 		}
 	}
 	return shares
+}
+
+// limitUpNote tells the reader how many new symbols the digest left out for
+// chasing a limit-up session; two bloggers' calls of one stock count once.
+func limitUpNote(items []NotificationItem) string {
+	symbols := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		symbols[strings.ToUpper(item.Symbol)] = struct{}{}
+	}
+	return fmt.Sprintf("另有 %d 只前一交易日涨停或炸板，不追涨，未列入。", len(symbols))
 }
 
 // message resolves console-relative links against link_base_url; without it

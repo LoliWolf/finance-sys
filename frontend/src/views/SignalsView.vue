@@ -31,6 +31,8 @@ const holdDays = ref(5)
 const topN = ref(0)
 const rankingLookback = ref(0)
 const minBloggers = ref<number | ''>('')
+// The replay and the pool leave out chased limit-ups unless kept.
+const includeLimitUp = ref(false)
 // The candidate rule; null and empty values leave a condition off.
 const preReturnPresets = [0.1, 0.2, 0.35]
 const volumePresets = [0.8, 1.2, 2]
@@ -68,6 +70,7 @@ async function loadBacktest() {
   const query: Query = {
     date_from: dateFrom.value, date_to: dateTo.value, hold_days: holdDays.value, benchmark: benchmark.value,
     top_n: topN.value || '', ranking_lookback_days: rankingLookback.value || '', min_bloggers: minBloggers.value,
+    include_limit_up: includeLimitUp.value || '',
     rule_max_pre_return_5d: rulePreReturn.value ?? '', rule_max_volume_ratio: ruleVolume.value ?? '', rule_max_bloggers: ruleMaxBloggers.value || '',
     rule_first_mention: ruleFirstMention.value || '', rule_sources: ruleSources.value.join(','), rule_participation: ruleParticipation.value.join(','),
   }
@@ -122,10 +125,12 @@ async function applyRule(rule: SignalRule) {
   await showSummary()
 }
 
-// A tracked candidate replaces the rule and replays its record since the freeze.
+// A tracked candidate replaces the rule and replays its record since the
+// freeze, on bases that keep chased limit-ups as the frozen ones do.
 async function inspectCandidate(candidate: SignalCandidate) {
   clearRule()
   applyRuleFields(candidate.rule)
+  includeLimitUp.value = true
   dateFrom.value = candidate.date_from || candidate.frozen_from
   dateTo.value = ''
   await showSummary()
@@ -172,6 +177,8 @@ function statusText(entry: SignalTodayEntry) {
 }
 const statusTone = (entry: SignalTodayEntry) => ({ SENT: 'sent', NOTHING_NEW: 'quiet', SKIPPED: 'quiet', FAILED: 'alert', DISABLED: 'quiet' } as Record<string, string>)[entry.status] || 'preview'
 const securityText = (item: NotificationItem) => (item.security_name ? `${item.security_name} ${item.symbol}` : item.symbol)
+const limitUpText = (items: NotificationItem[]) =>
+  items.map((item) => `${securityText(item)}（${item.limit_up === 'TOUCHED' ? '炸板' : '涨停'}${item.blogger_name ? ` · ${item.blogger_name}` : ''}）`).join('、')
 function bloggerItems(entry: SignalTodayEntry, bloggerID: number) {
   return (entry.result?.items || []).filter((item) => item.blogger_id === bloggerID)
 }
@@ -202,8 +209,12 @@ const rules = computed(() => {
   const params = backtest.value?.params
   if (!params) return ''
   const digests = `多人共识：近 ${params.consensus_lookback_days} 天至少 ${params.min_bloggers} 位博主看多、冷却 ${params.cooldown_days} 天，${params.consensus_time} 推送；高胜率博主：近 ${params.ranking_lookback_days} 天文章的 ${params.ranking_window_days} 日文章胜率前 ${params.top_n} 位（至少 ${params.min_article_count} 篇），推送其近 ${params.recommendation_lookback_days} 天新推荐，${params.top_blogger_time} 推送。`
+  const excluded = params.limit_up_excluded || {}
+  const limitUp = params.include_limit_up
+    ? '回放和全部新推荐含追涨。'
+    : `回放和全部新推荐不追涨：买入前一交易日收盘涨停或炸板的 A 股不买（回放共识去掉 ${excluded.replay_consensus ?? 0} 只、回放高胜率 ${excluded.replay_top_blogger ?? 0} 只、全部新推荐 ${excluded.pool ?? 0} 只），实际推送按当时发出的计。`
   const rule = signalRuleText(params.rule, params.first_mention_days)
-  return rule ? `${digests}候选规则：${rule}，只用推送当时已知的数据判断。` : digests
+  return rule ? `${digests}${limitUp}候选规则：${rule}，只用推送当时已知的数据判断。` : `${digests}${limitUp}`
 })
 
 const axisStyle = { axisLine: { lineStyle: { color: '#d9d0c3' } }, axisLabel: { color: '#756d63', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(68,55,43,.08)' } } }
@@ -270,6 +281,7 @@ const equityOption = computed(() => {
             </div>
             <p v-else class="muted signal-empty">没有新信号。</p>
             <p v-if="entry.result.truncated_count" class="muted signal-empty">另有 {{ entry.result.truncated_count }} 只放不进这条消息，下次推送。</p>
+            <p v-if="entry.result.limit_up_items?.length" class="muted signal-empty" data-testid="limit-up-items">追涨未列入：{{ limitUpText(entry.result.limit_up_items) }}。前一交易日涨停或炸板，之后不再追涨时还能推。</p>
           </template>
         </article>
       </template>
@@ -294,6 +306,10 @@ const equityOption = computed(() => {
         <div class="segmented"><button type="button" :class="{ active: !rankingLookback }" @click="rankingLookback = 0">现行</button><button v-for="value in lookbackPresets" :key="value" type="button" :class="{ active: rankingLookback === value }" @click="rankingLookback = value">{{ value }} 天</button></div>
       </div>
       <div class="field"><label>回放 · 共识最少博主</label><input v-model.number="minBloggers" type="number" min="2" max="100" :placeholder="String(backtest?.params.min_bloggers ?? '')" /></div>
+      <div class="field" title="买入前一交易日收盘涨停、或盘中摸到涨停但没封住（炸板）的 A 股；只影响回放和全部新推荐">
+        <label>回放 · 追涨</label>
+        <div class="segmented" data-testid="limit-up-toggle"><button type="button" :class="{ active: !includeLimitUp }" @click="includeLimitUp = false">不追</button><button type="button" :class="{ active: includeLimitUp }" @click="includeLimitUp = true">保留</button></div>
+      </div>
       <div v-if="benchmarkOptions.length > 1" class="field"><label>超额基准</label><select v-model="benchmark"><option v-for="item in benchmarkOptions" :key="item.ts_code" :value="item.default ? '' : item.ts_code">{{ item.name || item.ts_code }}{{ item.default ? '（默认）' : '' }}</option></select></div>
       <button class="button primary" type="button" :disabled="backtestLoading" data-testid="run-backtest" @click="loadBacktest"><Radar :size="16" :class="{ spin: backtestLoading }" />运行回测</button>
     </section>

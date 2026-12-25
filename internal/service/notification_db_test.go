@@ -27,6 +27,8 @@ type fakeNotificationStats struct {
 	ranking         []stats.BloggerRankingItem
 	rankingFilter   stats.Filter
 	recommendations []stats.RecentRecommendation
+	limitUps        map[string]stats.LimitUp
+	limitUpCalls    []time.Time
 }
 
 func (f *fakeNotificationStats) BloggerRankings(_ context.Context, filter stats.Filter) (*stats.BloggerRankingResponse, error) {
@@ -41,6 +43,15 @@ func (f *fakeNotificationStats) ConsensusCandidates(_ context.Context, from time
 
 func (f *fakeNotificationStats) RecentRecommendations(_ context.Context, _ []int64, _ time.Time, _ string) ([]stats.RecentRecommendation, error) {
 	return f.recommendations, nil
+}
+
+func (f *fakeNotificationStats) LimitUps(_ context.Context, codes []string, sentAt time.Time) (map[string]stats.LimitUp, error) {
+	f.limitUpCalls = append(f.limitUpCalls, sentAt)
+	result := make(map[string]stats.LimitUp, len(codes))
+	for _, code := range codes {
+		result[strings.ToUpper(code)] = f.limitUps[strings.ToUpper(code)]
+	}
+	return result, nil
 }
 
 type fakePublisher struct{ messages []ntfy.Message }
@@ -132,6 +143,64 @@ func TestConsensusDigestTruncatesAtMaxItemsAndKeepsTheRestPending(t *testing.T) 
 	require.EqualValues(t, 2, count, "truncated symbols are not recorded and go out next time")
 }
 
+func itemSymbols(items []NotificationItem) []string {
+	symbols := make([]string, 0, len(items))
+	for _, item := range items {
+		symbols = append(symbols, item.Symbol)
+	}
+	return symbols
+}
+
+// With exclude_limit_up on, a symbol whose last session before the buy closed
+// at or touched the up limit stays out of the message and the ledger, so it
+// goes out once it no longer chases. The switch off asks nothing.
+func TestConsensusDigestLeavesOutChasedLimitUps(t *testing.T) {
+	service, fakeStats, publisher, db, now := notificationFixture(t)
+	latest := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	fakeStats.consensus = []stats.ConsensusCandidate{
+		{TSCode: "603256.SH", SecurityName: "宏和科技", BloggerCount: 7, BloggerNames: []string{"甲"}, LatestRecommendDate: latest},
+		{TSCode: "600001.SH", SecurityName: "一号", BloggerCount: 6, BloggerNames: []string{"乙"}, LatestRecommendDate: latest},
+		{TSCode: "300001.SZ", SecurityName: "特锐德", BloggerCount: 5, BloggerNames: []string{"丙"}, LatestRecommendDate: latest},
+	}
+	fakeStats.limitUps = map[string]stats.LimitUp{"603256.SH": stats.LimitUpClosed, "300001.SZ": stats.LimitUpTouched, "600001.SH": stats.LimitUpNone}
+
+	preview, err := service.Run(context.Background(), NotificationKindConsensus, true)
+	require.NoError(t, err)
+	require.Len(t, preview.Items, 3, "the switch is off")
+	require.Empty(t, fakeStats.limitUpCalls)
+
+	service.runtime.Config().Notifications.Consensus.ExcludeLimitUp = true
+	result, err := service.Run(context.Background(), NotificationKindConsensus, false)
+	require.NoError(t, err)
+	require.True(t, result.Sent)
+	require.Equal(t, []string{"600001.SH"}, itemSymbols(result.Items))
+	require.Equal(t, []string{"603256.SH", "300001.SZ"}, itemSymbols(result.LimitUpItems))
+	require.Equal(t, "CLOSED", result.LimitUpItems[0].LimitUp)
+	require.Equal(t, "TOUCHED", result.LimitUpItems[1].LimitUp)
+	require.Equal(t, 7, result.LimitUpItems[0].BloggerCount)
+	require.Len(t, fakeStats.limitUpCalls, 1)
+	require.True(t, fakeStats.limitUpCalls[0].Equal(*now), "judged as of the push")
+	require.True(t, strings.HasPrefix(publisher.messages[0].Message, "近 3 天有 1 只标的新获 5 位以上博主同时看多：\n另有 2 只前一交易日涨停或炸板，不追涨，未列入。\n1. 一号 600001.SH · 6 位：乙"), publisher.messages[0].Message)
+	var keys []string
+	require.NoError(t, db.Model(&db_model.NotificationDelivery{}).Order("id").Pluck("item_key", &keys).Error)
+	require.Equal(t, []string{"600001.SH"}, keys, "chased symbols are not recorded as pushed")
+
+	*now = now.AddDate(0, 0, 1)
+	fakeStats.limitUps = map[string]stats.LimitUp{"300001.SZ": stats.LimitUpClosed}
+	next, err := service.Run(context.Background(), NotificationKindConsensus, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"603256.SH"}, itemSymbols(next.Items), "no longer chasing, so it goes out")
+	require.Equal(t, []string{"300001.SZ"}, itemSymbols(next.LimitUpItems))
+
+	*now = now.AddDate(0, 0, 1)
+	nothing, err := service.Run(context.Background(), NotificationKindConsensus, false)
+	require.NoError(t, err)
+	require.False(t, nothing.Sent)
+	require.Equal(t, "NOTHING_NEW", nothing.SkipReason, "only a chased symbol is new")
+	require.Equal(t, []string{"300001.SZ"}, itemSymbols(nothing.LimitUpItems))
+	require.Len(t, publisher.messages, 2)
+}
+
 func TestMessageBodyStaysUnderNtfyLimit(t *testing.T) {
 	service, fakeStats, publisher, _, _ := notificationFixture(t)
 	service.runtime.Config().Notifications.Consensus.MaxItems = 50
@@ -186,6 +255,39 @@ func TestTopBloggerDigestListsNewRecommendationsByRank(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "NOTHING_NEW", again.SkipReason)
 	require.Len(t, publisher.messages, 1)
+}
+
+// A top blogger's chased call stays out of the message and the ledger; the
+// note counts a stock two bloggers called once.
+func TestTopBloggerDigestLeavesOutChasedLimitUps(t *testing.T) {
+	service, fakeStats, publisher, db, _ := notificationFixture(t)
+	service.runtime.Config().Notifications.TopBloggers.ExcludeLimitUp = true
+	day := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	fakeStats.ranking = []stats.BloggerRankingItem{
+		{Rank: 1, BloggerID: 7, BloggerName: "甲", EvaluatedCount: 10, WinCount: 9, WinRate: 0.9, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 5, ArticleWinCount: 5, ArticleWinRate: 1}},
+		{Rank: 2, BloggerID: 9, BloggerName: "乙", EvaluatedCount: 10, WinCount: 8, WinRate: 0.8, ArticleWinStats: stats.ArticleWinStats{EvaluatedArticleCount: 4, ArticleWinCount: 3, ArticleWinRate: 0.75}},
+	}
+	fakeStats.recommendations = []stats.RecentRecommendation{
+		{RecommendationEventID: 101, BloggerID: 7, DedupeKey: "k101", TSCode: "688836.SH", SecurityName: "宇树科技", RecommendDate: day},
+		{RecommendationEventID: 102, BloggerID: 7, DedupeKey: "k102", TSCode: "000700.SZ", SecurityName: "模塑科技", RecommendDate: day},
+		{RecommendationEventID: 201, BloggerID: 9, DedupeKey: "k201", TSCode: "688836.sh", SecurityName: "宇树科技", RecommendDate: day},
+	}
+	fakeStats.limitUps = map[string]stats.LimitUp{"688836.SH": stats.LimitUpClosed}
+
+	result, err := service.Run(context.Background(), NotificationKindTopBlogger, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"000700.SZ"}, itemSymbols(result.Items))
+	require.Len(t, result.LimitUpItems, 2)
+	require.Equal(t, "甲", result.LimitUpItems[0].BloggerName, "listed in ranking order")
+	require.Equal(t, "乙", result.LimitUpItems[1].BloggerName)
+	require.Equal(t, []int{1, 0}, []int{result.Bloggers[0].NewCount, result.Bloggers[1].NewCount})
+	body := publisher.messages[0].Message
+	require.Contains(t, body, "）：\n另有 1 只前一交易日涨停或炸板，不追涨，未列入。\n1. 甲 · ")
+	require.Contains(t, body, "2. 乙 · 文章胜率 75%（3/4 篇） · 推荐胜率 80%（8/10）\n  · 暂无新推荐")
+	require.NotContains(t, body, "688836.SH")
+	var keys []string
+	require.NoError(t, db.Model(&db_model.NotificationDelivery{}).Order("id").Pluck("item_key", &keys).Error)
+	require.Equal(t, []string{"k102"}, keys, "the chased calls stay undelivered")
 }
 
 func TestTopBloggerDigestSharesItemsAndKeepsEveryHeader(t *testing.T) {

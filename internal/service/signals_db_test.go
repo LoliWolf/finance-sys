@@ -227,6 +227,52 @@ func TestSignalBacktestCutsTheReplayWithTheCandidateRule(t *testing.T) {
 	require.ErrorIs(t, err, stats.ErrInvalidFilter)
 }
 
+// By default the replay and the pool leave out a chased limit-up as the push
+// does with exclude_limit_up on; include_limit_up keeps it. The candidates'
+// bases keep it even with the push switch on, and today's preview lists it.
+func TestSignalBacktestLeavesOutChasedLimitUps(t *testing.T) {
+	service, db, _ := signalServiceFixture(t)
+	ctx := context.Background()
+	require.NoError(t, db.Exec(`UPDATE security_master SET asset_type = 'STOCK' WHERE ts_code IN ('600001.SH','600002.SH','600003.SH')`).Error)
+	// 600002 closed at its up limit on 12-02, the session before the 12-03 buy.
+	require.NoError(t, db.Exec(`UPDATE stock_daily_quotes SET pre_close_price = 20, high_price = 22, close_price = 22 WHERE ts_code = '600002.SH' AND trade_date = ?`, signalDate("2026-12-02")).Error)
+	from, to := signalDate("2026-12-02"), signalDate("2026-12-03")
+
+	response, err := service.Backtest(ctx, SignalBacktestRequest{DateFrom: &from, DateTo: &to, HoldDays: 1})
+	require.NoError(t, err)
+	require.False(t, response.Params.IncludeLimitUp)
+	require.Equal(t, map[string]int{SignalGroupReplayConsensus: 1, SignalGroupReplayTopBlogger: 0, SignalGroupPool: 1}, response.Params.LimitUpExcluded)
+	groups := groupsByKey(response)
+	require.Equal(t, map[string][]string{"2026-12-02": {"600001.SH"}}, daySymbols(groups[SignalGroupReplayConsensus]), "600002 closed at its limit the session before the 12-03 buy")
+	require.Equal(t, map[string][]string{"2026-12-02": {"600003.SH"}}, daySymbols(groups[SignalGroupReplayTopBlogger]))
+	require.Equal(t, 5, groups[SignalGroupPool].ItemCount, "600002 stays in the 12-02 pool, bought before its limit-up")
+	require.Equal(t, map[string][]string{"2026-12-02": {"600001.SH"}}, daySymbols(groups[SignalGroupActualConsensus]), "what went out is history")
+
+	included, err := service.Backtest(ctx, SignalBacktestRequest{DateFrom: &from, DateTo: &to, HoldDays: 1, IncludeLimitUp: true})
+	require.NoError(t, err)
+	require.True(t, included.Params.IncludeLimitUp)
+	require.Nil(t, included.Params.LimitUpExcluded)
+	groups = groupsByKey(included)
+	require.Equal(t, map[string][]string{"2026-12-02": {"600001.SH"}, "2026-12-03": {"600002.SH"}}, daySymbols(groups[SignalGroupReplayConsensus]))
+	require.Equal(t, 6, groups[SignalGroupPool].ItemCount)
+
+	cfg := service.runtime.Config()
+	cfg.Notifications.Consensus.ExcludeLimitUp = true
+	cfg.Notifications.CandidateRules = config.CandidateRulesConfig{WindowDays: 1, MinSignalDays: 2, Rules: []config.CandidateRuleConfig{
+		{Key: "consensus_few", Label: "多人共识 · 少人推荐", Base: "consensus", FrozenFrom: "2026-12-02", MaxBloggers: 10},
+	}}
+	candidates, err := service.Candidates(ctx, SignalCandidateRequest{})
+	require.NoError(t, err)
+	require.Equal(t, 2, candidates.Candidates[0].BaseGroup.ItemCount, "the frozen base still holds 600002 on 12-03")
+
+	today, err := service.Today(ctx)
+	require.NoError(t, err)
+	preview := today.Entries[0].Result
+	require.Equal(t, "NOTHING_NEW", preview.SkipReason, "600001 is in cooldown and 600002 chases its limit-up")
+	require.Equal(t, []string{"600002.SH"}, itemSymbols(preview.LimitUpItems))
+	require.Equal(t, "CLOSED", preview.LimitUpItems[0].LimitUp)
+}
+
 func TestSignalFeaturesCheckTheRequest(t *testing.T) {
 	service, _, _ := signalServiceFixture(t)
 	report, err := service.Features(context.Background(), SignalFeatureRequest{WindowDays: 1})
@@ -297,7 +343,7 @@ func TestSignalCandidatesTrackTheFrozenRules(t *testing.T) {
 	require.Len(t, report.Candidates, 2)
 
 	few := report.Candidates[0]
-	require.Equal(t, "同期全部新推荐", few.BaseLabel)
+	require.Equal(t, "同期全部新推荐（含追涨）", few.BaseLabel, "the frozen bases keep chased limit-ups")
 	require.Equal(t, "2026-12-02", few.DateFrom)
 	require.Equal(t, 2, few.Rule.MaxBloggers)
 	require.Equal(t, 6, few.BaseGroup.ItemCount, "three symbols on each morning")

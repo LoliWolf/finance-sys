@@ -410,7 +410,8 @@
       "lookback_days": 3,
       "min_bloggers": 5,
       "cooldown_days": 7,
-      "max_items": 15
+      "max_items": 15,
+      "exclude_limit_up": false
     },
     "top_bloggers": {
       "enabled": false,
@@ -420,7 +421,8 @@
       "min_sample_count": 1,
       "min_article_count": 3,
       "recommendation_lookback_days": 3,
-      "max_items": 30
+      "max_items": 30,
+      "exclude_limit_up": false
     },
     "alerts": {
       "enabled": false,
