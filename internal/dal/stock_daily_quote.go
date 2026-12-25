@@ -101,13 +101,15 @@ func (*StockDailyQuoteDML) QueryDateBounds(ctx context.Context, db *gorm.DB, tsC
 	return result, nil
 }
 
-// DailyChange is one session's close, its ex-rights reference close and its
-// turnover, enough to chain returns across corporate actions.
+// DailyChange is one session's close, its ex-rights reference close, its high
+// and its turnover: enough to chain returns across corporate actions and to
+// tell whether the session reached its up limit.
 type DailyChange struct {
 	TSCode        string    `gorm:"column:ts_code"`
 	TradeDate     time.Time `gorm:"column:trade_date"`
 	ClosePrice    float64   `gorm:"column:close_price"`
 	PreClosePrice float64   `gorm:"column:pre_close_price"`
+	HighPrice     float64   `gorm:"column:high_price"`
 	Amount        float64   `gorm:"column:amount"`
 }
 
@@ -120,7 +122,7 @@ func (*StockDailyQuoteDML) QueryDailyChangesByTSCodesRange(ctx context.Context, 
 		var rows []DailyChange
 		err := db.WithContext(ctx).
 			Model(&db_model.StockDailyQuote{}).
-			Select("ts_code", "trade_date", "close_price", "pre_close_price", "amount").
+			Select("ts_code", "trade_date", "close_price", "pre_close_price", "high_price", "amount").
 			Where("source = ? AND ts_code IN ? AND trade_date >= ? AND trade_date <= ?", source, tsCodes[start:min(start+queryBatchSize, len(tsCodes))], dateFrom, dateTo).
 			Order("ts_code ASC, trade_date ASC").
 			Scan(&rows).Error

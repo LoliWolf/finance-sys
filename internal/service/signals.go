@@ -77,7 +77,8 @@ func NewSignalService(db *gorm.DB, runtime *config.Runtime, statsService signalS
 
 // SignalBacktestRequest overrides the digest rules for the replay; zero
 // values keep the configured rules. An active Rule adds groups that keep
-// only the replayed and pool signals it passes.
+// only the replayed and pool signals it passes. The replayed digests and the
+// pool leave out chased limit-ups unless IncludeLimitUp is set.
 type SignalBacktestRequest struct {
 	DateFrom            *time.Time
 	DateTo              *time.Time
@@ -86,6 +87,7 @@ type SignalBacktestRequest struct {
 	TopN                int
 	RankingLookbackDays int
 	MinBloggers         int
+	IncludeLimitUp      bool
 	Rule                stats.SignalRule
 }
 
@@ -104,6 +106,11 @@ type SignalBacktestParams struct {
 	ConsensusTime              string `json:"consensus_time"`
 	TopBloggerTime             string `json:"top_blogger_time"`
 	FirstMentionDays           int    `json:"first_mention_days"`
+	// IncludeLimitUp is false when the replayed digests and the pool left out
+	// A shares whose last session before the buy closed at or touched the up
+	// limit; LimitUpExcluded counts what each group left out then.
+	IncludeLimitUp  bool           `json:"include_limit_up"`
+	LimitUpExcluded map[string]int `json:"limit_up_excluded,omitempty"`
 	// Rule echoes the candidate rule; nil when none was set.
 	Rule *stats.SignalRule `json:"rule,omitempty"`
 }
@@ -118,7 +125,9 @@ type SignalBacktestResponse struct {
 // at push time (a replay), and every symbol newly recommended over the same
 // lookback (the pool the digests choose from). A candidate rule adds the
 // replayed digests and the pool cut to the signals it passes, judged on the
-// same point-in-time data.
+// same point-in-time data. Unless the request includes them, the replayed
+// digests skip chased limit-ups as the push does with exclude_limit_up on,
+// and the pool drops them too.
 func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequest) (*SignalBacktestResponse, error) {
 	cfg := s.runtime.Config()
 	if cfg == nil {
@@ -176,18 +185,39 @@ func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequ
 	if err := request.Rule.Validate(); err != nil {
 		return nil, err
 	}
+	excludeLimitUp := !request.IncludeLimitUp
+	consensus.ExcludeLimitUp, top.ExcludeLimitUp = excludeLimitUp, excludeLimitUp
 
 	positions, err := s.actualPositions(ctx, from, to, location)
 	if err != nil {
 		return nil, err
 	}
-	history, err := s.loadReplayHistory(ctx, &replay, from, to, request.Rule.FirstMentionOnly)
+	history, err := s.loadReplayHistory(ctx, &replay, from, to, request.Rule.FirstMentionOnly, excludeLimitUp)
 	if err != nil {
 		return nil, err
 	}
-	replayed, err := s.replayPositions(ctx, &replay, history, from, to, location)
+	replayed, chased, err := s.replayPositions(ctx, &replay, history, from, to, location)
 	if err != nil {
 		return nil, err
+	}
+	var limitUpExcluded map[string]int
+	if excludeLimitUp {
+		limitUpExcluded = map[string]int{SignalGroupReplayConsensus: chased[SignalGroupReplayConsensus], SignalGroupReplayTopBlogger: chased[SignalGroupReplayTopBlogger], SignalGroupPool: 0}
+		kept := replayed[:0]
+		for _, position := range replayed {
+			if position.Group == SignalGroupPool {
+				state, err := history.LimitUpAt(position.TSCode, position.SentAt)
+				if err != nil {
+					return nil, err
+				}
+				if state.Chase() {
+					limitUpExcluded[SignalGroupPool]++
+					continue
+				}
+			}
+			kept = append(kept, position)
+		}
+		replayed = kept
 	}
 	positions = append(positions, replayed...)
 	groups := []stats.SignalGroup{
@@ -225,7 +255,7 @@ func (s *SignalService) Backtest(ctx context.Context, request SignalBacktestRequ
 			ConsensusLookbackDays: consensus.LookbackDays, CooldownDays: consensus.CooldownDays,
 			ConsensusTime:    fmt.Sprintf("%02d:%02d", schedule.ConsensusNotification.Hour, schedule.ConsensusNotification.Minute),
 			TopBloggerTime:   fmt.Sprintf("%02d:%02d", schedule.TopBloggerNotification.Hour, schedule.TopBloggerNotification.Minute),
-			FirstMentionDays: signalFirstMentionDays, Rule: rule,
+			FirstMentionDays: signalFirstMentionDays, IncludeLimitUp: request.IncludeLimitUp, LimitUpExcluded: limitUpExcluded, Rule: rule,
 		},
 		SignalOutcomeReport: report,
 	}, nil
@@ -262,25 +292,40 @@ func minDate(left time.Time, right time.Time) time.Time {
 	return left
 }
 
-// replayConfig is what a replay runs: the configured digests, both on.
+// replayConfig is what a replay runs: the configured digests, both on. Each
+// caller decides whether they leave out chased limit-ups.
 func replayConfig(cfg *config.Config) config.Config {
 	replay := *cfg
 	replay.Notifications.TopBloggers.Enabled, replay.Notifications.Consensus.Enabled = true, true
 	return replay
 }
 
+// replayWarmUpDays is how many days before its range a replay starts, so the
+// cooldown and dedupe memory fill as a live run would have filled them.
+func replayWarmUpDays(cfg *config.Config) int {
+	return max(cfg.Notifications.Consensus.CooldownDays, cfg.Notifications.TopBloggers.RecommendationLookbackDays)
+}
+
 // loadReplayHistory loads what a replay of from..to reads: the digests'
-// look-backs and the cooldown warm-up before from, and the first-mention
-// span when a rule needs it.
-func (s *SignalService) loadReplayHistory(ctx context.Context, cfg *config.Config, from time.Time, to time.Time, firstMention bool) (*stats.SignalHistory, error) {
+// look-backs and the cooldown warm-up before from, the first-mention span
+// when a rule needs it, and the bars limit-up checks read when the replay
+// leaves out chased limit-ups.
+func (s *SignalService) loadReplayHistory(ctx context.Context, cfg *config.Config, from time.Time, to time.Time, firstMention bool, limitUps bool) (*stats.SignalHistory, error) {
 	top, consensus := cfg.Notifications.TopBloggers, cfg.Notifications.Consensus
-	warmUp := max(consensus.CooldownDays, top.RecommendationLookbackDays)
+	warmUp := replayWarmUpDays(cfg)
 	lookback := max(top.RankingLookbackDays, top.RecommendationLookbackDays, consensus.LookbackDays)
 	historyFrom := from.AddDate(0, 0, -(warmUp + lookback))
 	if firstMention {
 		historyFrom = minDate(historyFrom, from.AddDate(0, 0, -(consensus.LookbackDays+signalFirstMentionDays)))
 	}
-	return s.stats.LoadSignalHistory(ctx, historyFrom, to, top.WindowDays)
+	history, err := s.stats.LoadSignalHistory(ctx, historyFrom, to, top.WindowDays)
+	if err != nil || !limitUps {
+		return history, err
+	}
+	if err := history.LoadLimitUps(ctx, from.AddDate(0, 0, -warmUp), to, max(consensus.LookbackDays, top.RecommendationLookbackDays)); err != nil {
+		return nil, err
+	}
+	return history, nil
 }
 
 // SignalFeatureRequest picks the recommendations the feature report buckets;
@@ -443,7 +488,7 @@ func (s *SignalService) Candidates(ctx context.Context, request SignalCandidateR
 		if !ok {
 			return nil, fmt.Errorf("candidate rule %s has unknown base %q", rule.Key, rule.Base)
 		}
-		entry := SignalCandidate{Key: rule.Key, Label: rule.Label, Base: rule.Base, BaseLabel: signalGroupLabels[group], FrozenFrom: rule.FrozenFrom,
+		entry := SignalCandidate{Key: rule.Key, Label: rule.Label, Base: rule.Base, BaseLabel: signalGroupLabels[group] + "（含追涨）", FrozenFrom: rule.FrozenFrom,
 			Rule: candidateSignalRule(rule), Status: SignalCandidateNotStarted}
 		if !frozen.After(today) {
 			from := frozen
@@ -464,11 +509,14 @@ func (s *SignalService) Candidates(ctx context.Context, request SignalCandidateR
 	}
 
 	replay := replayConfig(cfg)
-	history, err := s.loadReplayHistory(ctx, &replay, earliest, today, firstMention)
+	// The candidates were frozen on bases that kept chased limit-ups; leaving
+	// them out now would move the bases under the frozen records.
+	replay.Notifications.Consensus.ExcludeLimitUp, replay.Notifications.TopBloggers.ExcludeLimitUp = false, false
+	history, err := s.loadReplayHistory(ctx, &replay, earliest, today, firstMention, false)
 	if err != nil {
 		return nil, err
 	}
-	replayed, err := s.replayPositions(ctx, &replay, history, earliest, today, location)
+	replayed, _, err := s.replayPositions(ctx, &replay, history, earliest, today, location)
 	if err != nil {
 		return nil, err
 	}
@@ -599,13 +647,15 @@ func (s *SignalService) securityNames(ctx context.Context, codes []string) (map[
 // it stood at each push time, with its own delivery ledger. A warm-up before
 // the range fills the cooldown and dedupe memory as a live run would have, so
 // the history must start the warm-up plus the digests' look-backs before it.
-func (s *SignalService) replayPositions(ctx context.Context, cfg *config.Config, history *stats.SignalHistory, from time.Time, to time.Time, location *time.Location) ([]stats.SignalPosition, error) {
-	top, consensus := cfg.Notifications.TopBloggers, cfg.Notifications.Consensus
-	warmUp := max(consensus.CooldownDays, top.RecommendationLookbackDays)
+// chased counts, per digest group, the symbols the digests left out of the
+// range's pushes for chasing a limit-up.
+func (s *SignalService) replayPositions(ctx context.Context, cfg *config.Config, history *stats.SignalHistory, from time.Time, to time.Time, location *time.Location) (positions []stats.SignalPosition, chased map[string]int, err error) {
+	consensus := cfg.Notifications.Consensus
+	warmUp := replayWarmUpDays(cfg)
 	ledger := &memoryDeliveryLedger{deliveries: map[string]map[string]time.Time{}}
 	replica := &NotificationService{db: s.db, ledger: ledger}
 	schedule := cfg.Scheduler
-	var positions []stats.SignalPosition
+	chased = map[string]int{}
 	for day := from.AddDate(0, 0, -warmUp); !day.After(to); day = day.AddDate(0, 0, 1) {
 		record := !day.Before(from)
 		for _, digest := range []struct {
@@ -621,7 +671,7 @@ func (s *SignalService) replayPositions(ctx context.Context, cfg *config.Config,
 			replica.stats = history.AsOf(sentAt)
 			result, err := digest.run(ctx, cfg, sentAt)
 			if err != nil {
-				return nil, fmt.Errorf("replay %s digest of %s: %w", digest.kind, day.Format(time.DateOnly), err)
+				return nil, nil, fmt.Errorf("replay %s digest of %s: %w", digest.kind, day.Format(time.DateOnly), err)
 			}
 			seen := map[string]struct{}{}
 			for _, item := range result.Items {
@@ -637,6 +687,13 @@ func (s *SignalService) replayPositions(ctx context.Context, cfg *config.Config,
 				seen[code] = struct{}{}
 				positions = append(positions, stats.SignalPosition{Group: digest.group, Day: day, SentAt: sentAt, TSCode: code, Name: item.SecurityName, Detail: true})
 			}
+			if record {
+				left := map[string]struct{}{}
+				for _, item := range result.LimitUpItems {
+					left[strings.ToUpper(item.Symbol)] = struct{}{}
+				}
+				chased[digest.group] += len(left)
+			}
 		}
 		if !record {
 			continue
@@ -646,7 +703,7 @@ func (s *SignalService) replayPositions(ctx context.Context, cfg *config.Config,
 			positions = append(positions, stats.SignalPosition{Group: SignalGroupPool, Day: day, SentAt: poolAt, TSCode: code})
 		}
 	}
-	return positions, nil
+	return positions, chased, nil
 }
 
 // memoryDeliveryLedger is the replay's delivery ledger: latest send time per

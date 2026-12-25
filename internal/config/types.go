@@ -602,6 +602,10 @@ type ConsensusNotificationConfig struct {
 	MinBloggers  int  `json:"min_bloggers"`
 	CooldownDays int  `json:"cooldown_days"`
 	MaxItems     int  `json:"max_items"`
+	// ExcludeLimitUp leaves out A shares whose last session before the buy
+	// closed at or touched the up limit (chasing, 追涨). They are not
+	// recorded as pushed, so a later push can still carry them.
+	ExcludeLimitUp bool `json:"exclude_limit_up"`
 }
 
 // TopBloggerNotificationConfig ranks bloggers by win rate in the WindowDays
@@ -618,6 +622,10 @@ type TopBloggerNotificationConfig struct {
 	MinArticleCount            int `json:"min_article_count"`
 	RecommendationLookbackDays int `json:"recommendation_lookback_days"`
 	MaxItems                   int `json:"max_items"`
+	// ExcludeLimitUp leaves out A shares whose last session before the buy
+	// closed at or touched the up limit (chasing, 追涨). The recommendation
+	// stays undelivered, so a later push can still carry it.
+	ExcludeLimitUp bool `json:"exclude_limit_up"`
 }
 
 type TradingConfig struct {

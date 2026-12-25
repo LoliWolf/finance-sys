@@ -106,6 +106,28 @@ describe('signal lab', () => {
     expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ hold_days: 10, top_n: 5, date_from: '2026-11-14', date_to: '2026-12-13' }))
   })
 
+  it('leaves chased limit-ups out of the replay unless kept, and lists what today left out', async () => {
+    mocks.signalsToday.mockResolvedValue({
+      date: '2026-12-13', generated_at: '2026-12-13T07:00:00+08:00',
+      entries: [{ kind: 'CONSENSUS', label: '多人共识', status: 'PREVIEW', scheduled_time: '08:30', result: { kind: 'CONSENSUS', dry_run: true, sent: false, skip_reason: 'NOTHING_NEW', items: [], truncated_count: 0,
+        limit_up_items: [{ symbol: '600010.SH', security_name: '十号', blogger_count: 6, limit_up: 'CLOSED' }, { symbol: '300011.SZ', security_name: '十一号', blogger_count: 5, limit_up: 'TOUCHED' }] } }],
+    })
+    const base = await mocks.signalBacktest()
+    mocks.signalBacktest.mockResolvedValue({ ...base, params: { ...base.params, include_limit_up: false, limit_up_excluded: { replay_consensus: 2, replay_top_blogger: 0, pool: 41 } } })
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="limit-up-items"]').text()).toContain('追涨未列入：十号 600010.SH（涨停）、十一号 300011.SZ（炸板）')
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ include_limit_up: '' }))
+    expect(wrapper.text()).toContain('回放和全部新推荐不追涨：买入前一交易日收盘涨停或炸板的 A 股不买（回放共识去掉 2 只、回放高胜率 0 只、全部新推荐 41 只）')
+
+    mocks.signalBacktest.mockResolvedValue({ ...base, params: { ...base.params, include_limit_up: true } })
+    await wrapper.get('[data-testid="limit-up-toggle"]').findAll('button').find((button) => button.text() === '保留')?.trigger('click')
+    await wrapper.get('[data-testid="run-backtest"]').trigger('click')
+    await flushPromises()
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ include_limit_up: true }))
+    expect(wrapper.text()).toContain('回放和全部新推荐含追涨。')
+  })
+
   it('replays a candidate rule set in the rule bar', async () => {
     const wrapper = render()
     await flushPromises()
@@ -214,7 +236,7 @@ describe('candidate tracking', () => {
 
     await quiet.get('.candidate-inspect').trigger('click')
     await flushPromises()
-    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ date_from: '2026-12-14', date_to: '', rule_max_volume_ratio: 0.8, rule_first_mention: '', rule_sources: '' }))
+    expect(mocks.signalBacktest).toHaveBeenLastCalledWith(expect.objectContaining({ date_from: '2026-12-14', date_to: '', rule_max_volume_ratio: 0.8, rule_first_mention: '', rule_sources: '', include_limit_up: true }))
   })
 
   it('stays out of the way when no rule is tracked', async () => {

@@ -547,6 +547,13 @@ func signalFeatureDefs(filter SignalFeatureFilter, units []*signalUnit) []signal
 			buckets: rangeBuckets([]float64{-0.10, 0, 0.10, 0.25, 0.50}, []string{"跌超 10%", "跌 0~10%", "涨 0~10%", "涨 10~25%", "涨 25~50%", "涨超 50%"}, price(func(p signalPriceFeatures) *float64 { return p.PreReturn20 }))},
 		{key: "prev_return", label: "买入前一日涨跌", description: "买入前最后一个交易日的涨跌幅；主板涨停约 10%。",
 			buckets: rangeBuckets([]float64{-0.03, 0, 0.03, 0.07, 0.095}, []string{"跌超 3%", "跌 0~3%", "涨 0~3%", "涨 3~7%", "涨 7~9.5%", "涨超 9.5%"}, price(func(p signalPriceFeatures) *float64 { return p.PrevReturn }))},
+		{key: "limit_up", label: "买入前一日涨停", description: "买入前最后一个交易日：收盘封住涨停，或盘中摸到涨停、收盘没封住（炸板）。涨停价是昨收 ×（1+涨跌幅限制）四舍五入到分：创业板、科创板 20%，北交所 30%，其余 10%（主板 ST 也是 10%）。新股不设涨跌幅的头几天、当天停牌或缺行情的算无法判断；只对 A 股有意义。",
+			buckets: []signalBucketDef{
+				{key: "closed", label: "收盘涨停", match: func(unit *signalUnit) bool { return unit.price.LimitUp == LimitUpClosed }},
+				{key: "touched", label: "炸板", match: func(unit *signalUnit) bool { return unit.price.LimitUp == LimitUpTouched }},
+				{key: "none", label: "未涨停", match: func(unit *signalUnit) bool { return unit.price.LimitUp == LimitUpNone }},
+				{key: "unknown", label: "无法判断", match: func(unit *signalUnit) bool { return unit.price.LimitUp == LimitUpUnknown }},
+			}},
 		{key: "volume_ratio", label: "放量倍数", description: "买入前最后一个交易日的成交额 ÷ 再之前 20 个交易日的平均成交额；低于 1 是缩量，越高越热。",
 			buckets: rangeBuckets([]float64{0.8, 1.2, 2, 3}, []string{"低于 0.8 倍", "0.8~1.2 倍", "1.2~2 倍", "2~3 倍", "3 倍以上"}, price(func(p signalPriceFeatures) *float64 { return p.VolumeRatio }))},
 		{key: "avg_amount", label: "成交额规模", description: amountDescription,
@@ -570,10 +577,10 @@ func signalFeatureDefs(filter SignalFeatureFilter, units []*signalUnit) []signal
 	if strings.ToUpper(filter.AssetType) == "A_SHARE" {
 		return defs
 	}
-	// Only A shares carry an industry.
+	// Only A shares carry an industry and a price limit.
 	kept := defs[:0]
 	for _, def := range defs {
-		if def.key != "industry_heat" {
+		if def.key != "industry_heat" && def.key != "limit_up" {
 			kept = append(kept, def)
 		}
 	}

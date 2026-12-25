@@ -925,6 +925,9 @@ export interface NotificationItem {
   recommendation_event_id?: number
   recommend_date?: string
   blogger_count?: number
+  // Set on an item left out for chasing: its last session before the buy
+  // closed at (CLOSED) or touched (TOUCHED) the up limit.
+  limit_up?: 'CLOSED' | 'TOUCHED'
 }
 
 export interface NotificationBlogger {
@@ -953,6 +956,8 @@ export interface NotificationResult {
   items: NotificationItem[]
   truncated_count: number
   bloggers?: NotificationBlogger[]
+  // New items the digest left out for chasing a limit-up; they stay pending.
+  limit_up_items?: NotificationItem[]
 }
 
 export type SignalTodayStatus = 'SENT' | 'NOTHING_NEW' | 'SKIPPED' | 'WAITING' | 'PREVIEW' | 'FAILED' | 'DISABLED'
@@ -1069,6 +1074,10 @@ export interface SignalBacktestParams {
   consensus_time: string
   top_blogger_time: string
   first_mention_days: number
+  // False when the replayed digests and the pool left out chased limit-ups;
+  // limit_up_excluded counts what each of those groups left out.
+  include_limit_up: boolean
+  limit_up_excluded?: Partial<Record<'replay_consensus' | 'replay_top_blogger' | 'pool', number>>
   rule?: SignalRule
 }
 

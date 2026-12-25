@@ -22,6 +22,9 @@ type SignalHistory struct {
 	// holdouts leaves out posts of blogger pool accounts before the digests
 	// counted them (candidates, trials, accounts never admitted).
 	holdouts *poolHoldouts
+	// limitUps holds what LoadLimitUps read for limitUpCodes.
+	limitUps     *signalTape
+	limitUpCodes map[string]struct{}
 }
 
 // historyEvent's AvailableAt follows metricRow.AvailableAt.

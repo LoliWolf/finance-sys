@@ -540,6 +540,7 @@ func validateNotifications(cfg *Config, require func(bool, string)) {
 		require(consensus.MinBloggers >= 2, "notifications.consensus.min_bloggers must be at least 2 when enabled")
 		require(consensus.CooldownDays >= 1, "notifications.consensus.cooldown_days must be positive when enabled")
 		require(consensus.MaxItems >= 1 && consensus.MaxItems <= 50, "notifications.consensus.max_items must be in [1,50] when enabled")
+		require(!consensus.ExcludeLimitUp || strings.TrimSpace(cfg.Evaluation.RecommendationPerformance.BenchmarkTSCode) != "", "notifications.consensus.exclude_limit_up needs evaluation.recommendation_performance.benchmark_ts_code for the market sessions")
 	}
 	top := cfg.Notifications.TopBloggers
 	if top.Enabled {
@@ -557,6 +558,7 @@ func validateNotifications(cfg *Config, require func(bool, string)) {
 		require(top.MinArticleCount >= 1, "notifications.top_bloggers.min_article_count must be positive when enabled")
 		require(top.RecommendationLookbackDays >= 1 && top.RecommendationLookbackDays <= 30, "notifications.top_bloggers.recommendation_lookback_days must be in [1,30] when enabled")
 		require(top.MaxItems >= 1 && top.MaxItems <= 100, "notifications.top_bloggers.max_items must be in [1,100] when enabled")
+		require(!top.ExcludeLimitUp || strings.TrimSpace(performance.BenchmarkTSCode) != "", "notifications.top_bloggers.exclude_limit_up needs evaluation.recommendation_performance.benchmark_ts_code for the market sessions")
 	}
 	alerts := cfg.Notifications.Alerts
 	if alerts.Enabled {
