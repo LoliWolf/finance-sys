@@ -520,7 +520,7 @@ func (s *Service) PriceSeries(ctx context.Context, eventID int64, daysBefore int
 	markers := []PriceMarker{{Type: "recommend", Label: "推荐日", TradeDate: &recommendDate}}
 	for _, metric := range metrics {
 		if metric.EntryDate != nil {
-			markers = append(markers, PriceMarker{Type: "entry", Label: "T+1 入场", TradeDate: metric.EntryDate, WindowDays: int(metric.WindowDays)})
+			markers = append(markers, PriceMarker{Type: "entry", Label: "买入", TradeDate: metric.EntryDate, WindowDays: int(metric.WindowDays)})
 		}
 		if metric.ExitDate != nil {
 			markers = append(markers, PriceMarker{Type: "exit", Label: fmt.Sprintf("%d 日退出", metric.WindowDays), TradeDate: metric.ExitDate, WindowDays: int(metric.WindowDays)})

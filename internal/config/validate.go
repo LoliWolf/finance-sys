@@ -732,7 +732,8 @@ func validateRecommendationPerformance(cfg RecommendationPerformanceConfig, requ
 		seenWindows[window] = struct{}{}
 	}
 	require(strings.TrimSpace(cfg.QuoteSource) != "", "evaluation.recommendation_performance.quote_source is required when enabled")
-	require(cfg.EntryPriceRule == "NEXT_TRADE_OPEN", "evaluation.recommendation_performance.entry_price_rule must be NEXT_TRADE_OPEN")
+	require(cfg.EntryPriceRule == EntryPriceRuleNextTradeOpen || cfg.EntryPriceRule == EntryPriceRuleFirstOpenAfterPublish,
+		"evaluation.recommendation_performance.entry_price_rule must be NEXT_TRADE_OPEN or FIRST_OPEN_AFTER_PUBLISH")
 	require(cfg.BasePriceRule == "RECOMMEND_DATE_CLOSE_OR_NEXT_CLOSE", "evaluation.recommendation_performance.base_price_rule must be RECOMMEND_DATE_CLOSE_OR_NEXT_CLOSE")
 	require(cfg.WinThresholdRatio > -1 && cfg.WinThresholdRatio < 1, "evaluation.recommendation_performance.win_threshold_ratio must be in (-1,1)")
 	require(cfg.MinQuoteCoverageRatio > 0 && cfg.MinQuoteCoverageRatio <= 1, "evaluation.recommendation_performance.min_quote_coverage_ratio must be in (0,1]")

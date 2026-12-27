@@ -228,6 +228,34 @@ func TestEvaluateWindowSkipsCalendarDaysThatAreNotMarketTradingDates(t *testing.
 	require.InDelta(t, 0.1, *result.DirectionReturnRatio, 0.000001)
 }
 
+// A post that was public before the opening auction buys that day's open; on
+// a day without a session it still waits for the next one.
+func TestEvaluateWindowEntersOnTheRecommendDateWhenPublishedBeforeTheOpen(t *testing.T) {
+	input := evaluation.Input{
+		RecommendDate:      date("2026-01-05"),
+		Direction:          "LONG",
+		WindowDays:         2,
+		Quotes:             longQuotes(),
+		MarketTradingDates: dates("2026-01-02", "2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09"),
+		LatestMarketDate:   date("2026-01-09"),
+	}
+	nextOpen := evaluation.EvaluateWindow(input)
+	require.Equal(t, "2026-01-06", nextOpen.EntryDate.Format(time.DateOnly))
+	require.Equal(t, "2026-01-07", nextOpen.ExitDate.Format(time.DateOnly))
+
+	input.EntryOnRecommendDate = true
+	sameDay := evaluation.EvaluateWindow(input)
+	require.Equal(t, evaluation.StatusReady, sameDay.Status)
+	require.Equal(t, "2026-01-05", sameDay.EntryDate.Format(time.DateOnly))
+	require.Equal(t, "2026-01-06", sameDay.ExitDate.Format(time.DateOnly))
+	require.InDelta(t, 10, *sameDay.EntryPrice, 0.000001)
+	require.InDelta(t, 0.15, *sameDay.DirectionReturnRatio, 0.000001, "10 at the 01-05 open to 11.5 at the 01-06 close")
+
+	input.RecommendDate = date("2026-01-03") // a Saturday
+	weekend := evaluation.EvaluateWindow(input)
+	require.Equal(t, "2026-01-05", weekend.EntryDate.Format(time.DateOnly), "no session that day: the next one")
+}
+
 func TestEvaluateWindowRejectsInvalidOHLC(t *testing.T) {
 	result := evaluation.EvaluateWindow(evaluation.Input{
 		RecommendDate: date("2026-01-02"),

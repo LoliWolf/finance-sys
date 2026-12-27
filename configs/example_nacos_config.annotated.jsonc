@@ -308,13 +308,15 @@
       // 1、2、3 日窗口服务“明天走”“断板就退”的短线推荐；1 日只是首个交易日收盘的盯市结果（A 股当日买入不能卖出）。
       "windows": [1, 2, 3, 5, 10, 30, 90],
       "quote_source": "TUSHARE",
-      "entry_price_rule": "NEXT_TRADE_OPEN",
+      // 入场规则：FIRST_OPEN_AFTER_PUBLISH 按发帖时间取之后的第一个开盘价——订阅台帖子在当天集合竞价结束前发出（A 股 09:25、港股 09:15）就按当天开盘买，
+      // 其余按推荐日之后第一个交易日开盘；没有发帖时间的（OpenList 汇总、手动上传）同 NEXT_TRADE_OPEN（推荐日之后第一个交易日开盘）。改规则必须同时改 calc_version 触发全量重算。
+      "entry_price_rule": "FIRST_OPEN_AFTER_PUBLISH",
       "base_price_rule": "RECOMMEND_DATE_CLOSE_OR_NEXT_CLOSE",
       "win_threshold_ratio": 0,
       // 以全市场交易日历锁定窗口边界；停牌不顺延，行情覆盖不足时标记为 INCOMPLETE。
       "min_quote_coverage_ratio": 1,
       // 收益按交易所除权参考价（Tushare pre_close）在窗口内复权，分红送转不再被算成亏损；口径变化必须升级版本以触发重算。
-      "calc_version": "rec-performance-v4-adjusted",
+      "calc_version": "rec-performance-v5-publish-time",
       // 同一入场至退出区间的基准收益，用于超额收益与跑赢比例；基准同样复权。留空则不计算超额。
       "benchmark_ts_code": "510300.SH",
       // 页面可切换的其他基准（可空）。库里只存相对 benchmark_ts_code 的超额；切换时按同一入场至退出区间、

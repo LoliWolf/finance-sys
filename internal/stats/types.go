@@ -551,6 +551,9 @@ type PerformanceMeta struct {
 	Sources     []SourceOption    `json:"sources"`
 	QuoteSource string            `json:"quote_source"`
 	CalcVersion string            `json:"calc_version"`
+	// EntryPriceRule is how windows buy a recommendation (config
+	// NEXT_TRADE_OPEN or FIRST_OPEN_AFTER_PUBLISH), for the console's notes.
+	EntryPriceRule string `json:"entry_price_rule"`
 }
 
 type BenchmarkOption struct {

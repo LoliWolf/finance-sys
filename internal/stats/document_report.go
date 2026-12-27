@@ -580,7 +580,7 @@ func reportCurrentMetric(item DocumentReportRecommendation, dataAsOf *time.Time,
 		}
 		result.Status = documentMetricStatusNotEvaluated
 		result.ReasonCode = "ENTRY_METRIC_NOT_GENERATED"
-		result.ReasonMessage = "尚未生成 T+1 入场数据，请按文档补算"
+		result.ReasonMessage = "尚未生成入场数据，请按文档补算"
 		return result
 	}
 	result.EntryDate = sourceMetric.EntryDate

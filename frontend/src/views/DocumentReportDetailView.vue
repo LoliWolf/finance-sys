@@ -8,6 +8,7 @@ import MetricCard from '../components/MetricCard.vue'
 import StatePanel from '../components/StatePanel.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { adjustmentNote, assetTypeLabel, formatDate, formatNumber, formatPercent, marketLabel, participationLabel, returnTone, sectorTypeLabel } from '../utils/format'
+import { entryRuleLabel, entryRuleText } from '../utils/entryRule'
 
 const route = useRoute()
 const router = useRouter()
@@ -215,7 +216,7 @@ onBeforeUnmount(() => {
       </section>
 
       <article class="panel report-window-summary">
-        <header class="panel-header"><div><h2>本文固定窗口表现</h2><p>每个窗口独立统计，只将 READY 样本纳入胜率和收益率。</p></div><span class="muted">T+1 开盘入场</span></header>
+        <header class="panel-header"><div><h2>本文固定窗口表现</h2><p>每个窗口独立统计，只将 READY 样本纳入胜率和收益率。</p></div><span class="muted">{{ entryRuleLabel(report.methodology.entry_price_rule) }}</span></header>
         <div class="table-wrap">
           <table class="data-table">
             <thead><tr><th>窗口</th><th>样本</th><th>可评估</th><th>未到期</th><th>不可评估</th><th>胜率</th><th>平均收益</th><th>中位收益</th><th>跑赢基准</th><th>平均超额</th><th>最佳 / 最差</th></tr></thead>
@@ -282,7 +283,7 @@ onBeforeUnmount(() => {
 
       <footer class="report-disclaimer">
         <strong>统计口径与声明</strong>
-        <p>入场规则：{{ report.methodology.entry_price_rule || '推荐后首个交易日开盘价' }}；胜率阈值：方向收益高于 {{ formatPercent(report.methodology.win_threshold_ratio) }}。行情来源 {{ report.quote_source }}，数据截至 {{ formatDate(report.data_as_of) }}，计算版本 {{ report.calc_version }}。行情缺失、标的无法识别与未到期样本均不计入胜率和平均收益。本报告仅整理指定文档中的推荐事实及其历史市场表现，不构成投资建议。</p>
+        <p>入场规则：{{ entryRuleText(report.methodology.entry_price_rule) }}；胜率阈值：方向收益高于 {{ formatPercent(report.methodology.win_threshold_ratio) }}。行情来源 {{ report.quote_source }}，数据截至 {{ formatDate(report.data_as_of) }}，计算版本 {{ report.calc_version }}。行情缺失、标的无法识别与未到期样本均不计入胜率和平均收益。本报告仅整理指定文档中的推荐事实及其历史市场表现，不构成投资建议。</p>
         <small>当前版生成时间：{{ fullDateTime(report.generated_at) }}</small>
       </footer>
     </template>

@@ -319,6 +319,12 @@ func TestValidateRecommendationPerformanceAcceptsConfiguredWindows(t *testing.T)
 
 	cfg.Evaluation.RecommendationPerformance.Ranking.DefaultSort = "article_rate"
 	require.ErrorContains(t, config.Validate(&cfg), "ranking.default_sort is unsupported")
+	cfg.Evaluation.RecommendationPerformance.Ranking.DefaultSort = "article_win_rate"
+
+	cfg.Evaluation.RecommendationPerformance.EntryPriceRule = config.EntryPriceRuleFirstOpenAfterPublish
+	require.NoError(t, config.Validate(&cfg))
+	cfg.Evaluation.RecommendationPerformance.EntryPriceRule = "SAME_DAY_CLOSE"
+	require.ErrorContains(t, config.Validate(&cfg), "entry_price_rule must be NEXT_TRADE_OPEN or FIRST_OPEN_AFTER_PUBLISH")
 }
 
 func TestValidateRecommendationPerformanceRejectsDuplicateAndUnknownDefaultWindow(t *testing.T) {

@@ -53,7 +53,12 @@ func NewSeries(quotes []Quote) *Series {
 }
 
 type Input struct {
-	RecommendDate         time.Time
+	RecommendDate time.Time
+	// EntryOnRecommendDate marks a recommendation that was public before the
+	// recommend date's opening auction closed: its window starts at that
+	// date's open when it is a trading date. Otherwise the window starts at
+	// the first trading date after the recommend date.
+	EntryOnRecommendDate  bool
 	Direction             string
 	WindowDays            int
 	Quotes                []Quote
@@ -116,7 +121,11 @@ func EvaluateWindow(input Input) Result {
 	recommendDate := dateOnly(input.RecommendDate)
 	quotes := normalizeQuotes(input.Quotes)
 	quotesByDate := indexQuotesByDate(quotes)
-	tradingDates := tradingDatesAfter(input.MarketTradingDates, recommendDate)
+	firstEntryDate := recommendDate.AddDate(0, 0, 1)
+	if input.EntryOnRecommendDate {
+		firstEntryDate = recommendDate
+	}
+	tradingDates := tradingDatesFrom(input.MarketTradingDates, firstEntryDate)
 	baseIndex := firstQuoteOnOrAfter(quotes, recommendDate)
 	if baseIndex >= 0 {
 		base := quotes[baseIndex]
@@ -297,12 +306,14 @@ func indexQuotesByDate(quotes []Quote) map[time.Time]Quote {
 	return result
 }
 
-func tradingDatesAfter(values []time.Time, date time.Time) []time.Time {
+// tradingDatesFrom lists the distinct trading dates on or after date, in
+// order.
+func tradingDatesFrom(values []time.Time, date time.Time) []time.Time {
 	seen := make(map[time.Time]struct{}, len(values))
 	result := make([]time.Time, 0, len(values))
 	for _, value := range values {
 		tradingDate := dateOnly(value)
-		if tradingDate.IsZero() || !tradingDate.After(date) {
+		if tradingDate.IsZero() || tradingDate.Before(date) {
 			continue
 		}
 		if _, exists := seen[tradingDate]; exists {

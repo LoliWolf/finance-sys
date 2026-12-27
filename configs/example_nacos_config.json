@@ -288,11 +288,11 @@
         90
       ],
       "quote_source": "TUSHARE",
-      "entry_price_rule": "NEXT_TRADE_OPEN",
+      "entry_price_rule": "FIRST_OPEN_AFTER_PUBLISH",
       "base_price_rule": "RECOMMEND_DATE_CLOSE_OR_NEXT_CLOSE",
       "win_threshold_ratio": 0,
       "min_quote_coverage_ratio": 1,
-      "calc_version": "rec-performance-v4-adjusted",
+      "calc_version": "rec-performance-v5-publish-time",
       "benchmark_ts_code": "510300.SH",
       "benchmark_options": ["510500.SH", "512100.SH", "563300.SH", "159915.SZ", "588000.SH", "510050.SH"],
       "async_worker": {

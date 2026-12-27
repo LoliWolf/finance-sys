@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { Activity, ArrowRight, CircleGauge, Clock3, FileText, RefreshCw, Search, UsersRound } from 'lucide-vue-next'
 import { api, type Query } from '../api/client'
 import { loadPerformanceMeta, useBenchmarkChoice } from '../api/performanceMeta'
+import { entryRuleText } from '../utils/entryRule'
 import type { BloggerRankingResponse, PerformanceMeta, RankingPersistenceMetricName, RankingPersistenceResponse, RankingPersistenceSummary } from '../api/types'
 import ChartPanel from '../components/ChartPanel.vue'
 import MetricCard from '../components/MetricCard.vue'
@@ -262,7 +263,7 @@ onMounted(initialize)
     <PageHeader
       eyebrow="Recommendation intelligence"
       title="谁的判断，经得起时间检验？"
-      description="以真实推荐事件为起点，用 T+1 开盘入场和固定交易日窗口回看表现。推荐胜率按单条推荐计，文章胜率按博主的每篇文章计；未到期、缺行情与未识别标的不进入胜率分母。"
+      :description="`以真实推荐事件为起点，按${entryRuleText(meta?.entry_price_rule)}，用固定交易日窗口回看表现。推荐胜率按单条推荐计，文章胜率按博主的每篇文章计；未到期、缺行情与未识别标的不进入胜率分母。`"
     >
       <template #actions>
         <PageExportButton kind="dashboard" :query="exportQuery" :dirty="reportDirty" :disabled="loading || !data || !!error" label="导出筛选榜单" />

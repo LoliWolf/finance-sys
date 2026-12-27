@@ -122,23 +122,30 @@ func TestBuildEvaluationMetricPricesHKOnItsOwnMarket(t *testing.T) {
 	market := &evaluationMarket{quoteSource: "TUSHARE_HK", latestMarketDate: day(3), tradingDates: []time.Time{day(1), day(2), day(3)}, benchmark: benchmark, benchmarkTSCode: "HSI",
 		calendarPartial: true, calendarFrom: day(1)}
 
-	metric := buildEvaluationMetric(event, security, 2, 1, cfg, 104, quotes, market)
+	metric := buildEvaluationMetric(event, security, 2, 1, cfg, 104, quotes, market, false)
 	require.Equal(t, string(evaluation.StatusReady), metric.Status, metric.ReasonMessage)
 	require.Equal(t, "TUSHARE", metric.QuoteSource, "statistics select HK metrics with the configured source")
 	require.Equal(t, "HSI", metric.BenchmarkTSCode)
 	require.NotNil(t, metric.ExcessReturnRatio)
+	require.Equal(t, day(2), *metric.EntryDate)
+
+	// Published before the open, it buys that session's open instead.
+	sameDay := buildEvaluationMetric(event, security, 2, 1, cfg, 104, quotes, market, true)
+	require.Equal(t, day(1), *sameDay.EntryDate)
+	require.Equal(t, day(2), *sameDay.ExitDate)
+	require.InDelta(t, 0.02, *sameDay.DirectionReturnRatio, 1e-9, "100 at the 12-01 open to 102 at the 12-02 close")
 
 	// A recommendation older than the stored calendar waits for the sync
 	// instead of opening its window on the first stored session.
 	early := event
 	early.RecommendDate = time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
-	waiting := buildEvaluationMetric(early, security, 2, 1, cfg, 104, quotes, market)
+	waiting := buildEvaluationMetric(early, security, 2, 1, cfg, 104, quotes, market, false)
 	require.Equal(t, string(evaluation.StatusPending), waiting.Status)
 	require.Equal(t, "QUOTES_NOT_SYNCED", waiting.ReasonCode)
-	unsynced := buildEvaluationMetric(event, security, 2, 1, cfg, 104, nil, &evaluationMarket{quoteSource: "TUSHARE_HK", calendarPartial: true})
+	unsynced := buildEvaluationMetric(event, security, 2, 1, cfg, 104, nil, &evaluationMarket{quoteSource: "TUSHARE_HK", calendarPartial: true}, false)
 	require.Equal(t, "QUOTES_NOT_SYNCED", unsynced.ReasonCode)
 
-	off := buildEvaluationMetric(event, security, 2, 1, cfg, 104, nil, &evaluationMarket{unavailable: "market_data.hk is disabled"})
+	off := buildEvaluationMetric(event, security, 2, 1, cfg, 104, nil, &evaluationMarket{unavailable: "market_data.hk is disabled"}, false)
 	require.Equal(t, string(evaluation.StatusUnsupported), off.Status)
 	require.Equal(t, "MARKET_UNAVAILABLE", off.ReasonCode)
 }

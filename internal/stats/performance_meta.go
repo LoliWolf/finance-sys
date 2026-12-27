@@ -27,6 +27,7 @@ func (s *Service) PerformanceMeta(ctx context.Context) (*PerformanceMeta, error)
 		Sources:               make([]SourceOption, 0, len(metricSources)),
 		QuoteSource:           configuredQuoteSource(s.runtime),
 		CalcVersion:           performance.CalcVersion,
+		EntryPriceRule:        performance.EntryPriceRule,
 	}
 	for _, source := range metricSources {
 		meta.Sources = append(meta.Sources, SourceOption{Key: source.key, Label: source.label})

@@ -58,3 +58,16 @@ type RuleStrategy string
 const (
 	RuleStrategyTextReferencePrice RuleStrategy = "TEXT_REFERENCE_PRICE"
 )
+
+// Entry price rules of the recommendation evaluation.
+const (
+	// EntryPriceRuleNextTradeOpen buys at the open of the first trading date
+	// after the recommend date.
+	EntryPriceRuleNextTradeOpen = "NEXT_TRADE_OPEN"
+	// EntryPriceRuleFirstOpenAfterPublish buys at the first open after the
+	// post went out: a post with a known publish time before that day's
+	// opening auction closed buys that day's open. Posts without a known
+	// publish time (OpenList compilations, manual uploads) keep
+	// EntryPriceRuleNextTradeOpen.
+	EntryPriceRuleFirstOpenAfterPublish = "FIRST_OPEN_AFTER_PUBLISH"
+)
