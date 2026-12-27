@@ -120,7 +120,7 @@ watch(eventID, load)
       </section>
 
       <section class="metric-grid">
-		<MetricCard :label="headlineMetricLabel" :value="formatPercent(headlineMetric?.direction_return_ratio)" :note="isSector ? '下一交易日开盘至窗口终点' : 'T+1 开盘至窗口退出'" :icon="Target" tone="accent" />
+		<MetricCard :label="headlineMetricLabel" :value="formatPercent(headlineMetric?.direction_return_ratio)" :note="headlineMetric?.entry_date ? `${formatDate(headlineMetric.entry_date)} 开盘买入至窗口${isSector ? '终点' : '退出'}` : '买入日开盘至窗口退出'" :icon="Target" tone="accent" />
         <MetricCard label="最大浮盈" :value="formatPercent(headlineMetric?.max_favorable_return_ratio)" note="窗口内最有利价格" :tone="(headlineMetric?.max_favorable_return_ratio || 0) >= 0 ? 'positive' : 'negative'" />
         <MetricCard label="最大不利波动" :value="formatPercent(headlineMetric?.max_adverse_return_ratio)" note="窗口内最不利价格" tone="negative" />
         <MetricCard label="最大回撤" :value="formatPercent(headlineMetric?.max_drawdown_ratio)" note="按方向净值序列" :icon="CandlestickChart" tone="negative" />
@@ -129,7 +129,7 @@ watch(eventID, load)
       </section>
 
       <section class="content-grid">
-		<ChartPanel class="span-12" :title="isSector ? '板块指数推荐前后路径' : '推荐前后价格路径'" :description="isSector ? '板块指数 K 线叠加推荐日、观察起点、各窗口终点及最佳与最不利点。' : `K 线叠加推荐日、T+1 入场、各窗口退出、最佳与最不利点；价格以入场日 ${formatDate(series?.adjustment_anchor_date)} 为基准复权，分红送转不会显示成断崖。`" :option="priceOption" :height="490" />
+		<ChartPanel class="span-12" :title="isSector ? '板块指数推荐前后路径' : '推荐前后价格路径'" :description="isSector ? '板块指数 K 线叠加推荐日、观察起点、各窗口终点及最佳与最不利点。' : `K 线叠加推荐日、买入日、各窗口退出、最佳与最不利点；价格以入场日 ${formatDate(series?.adjustment_anchor_date)} 为基准复权，分红送转不会显示成断崖。`" :option="priceOption" :height="490" />
 
         <article class="panel span-12">
           <header class="panel-header"><div><h2>窗口指标明细</h2><p>同一推荐在各固定交易日窗口的确定性计算结果。退出价是当日真实收盘价，收益已按交易所除权参考价复权；超额对比同一区间的 {{ benchmarkName }}。</p></div><span class="mono">{{ series?.ts_code || detail.recommendation.symbol }}</span></header>

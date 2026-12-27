@@ -377,6 +377,8 @@ export interface PerformanceMeta {
   sources: SourceOption[]
   quote_source: string
   calc_version: string
+  // How windows buy a recommendation: NEXT_TRADE_OPEN or FIRST_OPEN_AFTER_PUBLISH.
+  entry_price_rule: string
 }
 
 export interface BenchmarkOption {

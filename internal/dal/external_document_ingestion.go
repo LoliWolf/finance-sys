@@ -22,6 +22,40 @@ func (*ExternalDocumentIngestionDML) QueryByDocumentID(ctx context.Context, db *
 	return rows, err
 }
 
+// QueryPublishTimes returns, per document, the earliest remote_modified_at
+// its ingestions from the given sources recorded; documents without one are
+// absent. Queried in batches of document IDs.
+func (*ExternalDocumentIngestionDML) QueryPublishTimes(ctx context.Context, db *gorm.DB, documentIDs []int64, sourceTypes []domain.ExternalDocumentSourceType) (map[int64]time.Time, error) {
+	result := make(map[int64]time.Time)
+	if len(documentIDs) == 0 || len(sourceTypes) == 0 {
+		return result, nil
+	}
+	types := make([]uint16, 0, len(sourceTypes))
+	for _, sourceType := range sourceTypes {
+		types = append(types, uint16(sourceType))
+	}
+	const queryBatchSize = 1000
+	for start := 0; start < len(documentIDs); start += queryBatchSize {
+		var rows []struct {
+			DocumentID       int64
+			RemoteModifiedAt time.Time
+		}
+		err := db.WithContext(ctx).Model(&db_model.ExternalDocumentIngestion{}).
+			Select("document_id", "remote_modified_at").
+			Where("document_id IN ? AND source_type IN ? AND remote_modified_at IS NOT NULL", documentIDs[start:min(start+queryBatchSize, len(documentIDs))], types).
+			Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if current, ok := result[row.DocumentID]; !ok || row.RemoteModifiedAt.Before(current) {
+				result[row.DocumentID] = row.RemoteModifiedAt
+			}
+		}
+	}
+	return result, nil
+}
+
 // ExternalDocumentDailyCount counts ingestion rows per local discovery day,
 // source, ingestion status and the linked document's status ("" when the
 // document does not exist yet).

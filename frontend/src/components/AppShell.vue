@@ -4,12 +4,14 @@ import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { Activity, BarChart3, BookOpenCheck, BriefcaseBusiness, ChevronRight, ContactRound, FileQuestion, FileSearch, Files, Menu, Orbit, PanelLeftClose, Radar, SearchCode, Thermometer, WalletCards, X } from 'lucide-vue-next'
 import { api } from '../api/client'
 import { loadPerformanceMeta } from '../api/performanceMeta'
+import { entryRuleLabel } from '../utils/entryRule'
 
 const route = useRoute()
 const mobileOpen = ref(false)
 const serviceOnline = ref(false)
 const checking = ref(true)
 const windows = ref<number[]>([])
+const entryRule = ref('')
 const windowsText = computed(() => (windows.value.length ? `${windows.value.join(' / ')} 个交易日窗口` : '固定交易日窗口'))
 
 const meta = computed(() => ({
@@ -37,6 +39,7 @@ onMounted(async () => {
   loadPerformanceMeta()
     .then((performanceMeta) => {
       windows.value = performanceMeta.windows
+      entryRule.value = performanceMeta.entry_price_rule
     })
     .catch(() => {})
   try {
@@ -93,7 +96,7 @@ onMounted(async () => {
         <BookOpenCheck :size="18" />
         <div>
           <strong>确定性口径</strong>
-          <p>T+1 开盘入场，{{ windowsText }}。</p>
+          <p>{{ entryRule ? entryRuleLabel(entryRule) : '开盘价买入' }}，{{ windowsText }}。</p>
         </div>
       </div>
 

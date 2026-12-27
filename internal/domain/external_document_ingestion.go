@@ -22,6 +22,13 @@ func (t ExternalDocumentSourceType) Valid() bool {
 	return t == ExternalDocumentSourceTypeOpenList || t == ExternalDocumentSourceTypeXueqiu || t == ExternalDocumentSourceTypeTHS || t == ExternalDocumentSourceTypeEastmoney
 }
 
+// PublishTimeSourceTypes are the sources whose ingestion remote_modified_at
+// is the post's own publish time: the wire desks. OpenList keeps the upload
+// time of a compilation, which says nothing about when its articles went out.
+func PublishTimeSourceTypes() []ExternalDocumentSourceType {
+	return []ExternalDocumentSourceType{ExternalDocumentSourceTypeXueqiu, ExternalDocumentSourceTypeTHS, ExternalDocumentSourceTypeEastmoney}
+}
+
 func (t ExternalDocumentSourceType) String() string {
 	switch t {
 	case ExternalDocumentSourceTypeOpenList:

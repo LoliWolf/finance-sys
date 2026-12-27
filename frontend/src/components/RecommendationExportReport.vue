@@ -73,7 +73,7 @@ function stateLabel(metric: RecommendationWindowReturn) {
 
     <footer class="report-disclaimer">
       <strong>统计口径与声明</strong>
-      <p>标的原始涨跌幅使用已保存的窗口评估结果，通常以推荐后的首个交易日开盘价与窗口终点收盘价比较。上涨占比为涨跌幅大于零的样本数 ÷ 可评估样本数，未到期或缺失样本不进入分母。本次导出未执行模型分析、行情补采或指标重算。当前计算配置：{{ report.calc_version || '未标注' }}；行情来源：{{ report.quote_source }}。</p>
+      <p>标的原始涨跌幅使用已保存的窗口评估结果，以买入日（按当时的计算口径：发帖后第一个开盘，或推荐日后第一个交易日）开盘价与窗口终点收盘价比较。上涨占比为涨跌幅大于零的样本数 ÷ 可评估样本数，未到期或缺失样本不进入分母。本次导出未执行模型分析、行情补采或指标重算。当前计算配置：{{ report.calc_version || '未标注' }}；行情来源：{{ report.quote_source }}。</p>
       <p>本报告仅整理推荐事实和历史市场表现，不构成投资建议，不代表作者或模拟账户的实际收益，历史表现不代表未来结果。</p>
       <small>研迹 · 当前版生成于 {{ generatedAt }} · 共 {{ report.total }} 条推荐</small>
     </footer>

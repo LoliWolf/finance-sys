@@ -287,6 +287,10 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 		}
 		byWindow[int(metric.WindowDays)] = metric
 	}
+	entryRule, err := s.newEvaluationEntryRule(ctx, performanceConfig.EntryPriceRule, events)
+	if err != nil {
+		return s.failRun(ctx, runID, "PUBLISH_TIME_QUERY_FAILED", err)
+	}
 	var pendingUpserts []db_model.RecommendationEventWindowMetric
 	flush := func() error {
 		if len(pendingUpserts) == 0 {
@@ -336,7 +340,7 @@ func (s *RecommendationEvaluationService) ExecuteRun(ctx context.Context, runID 
 				progress.windowMetrics++
 				continue
 			}
-			metric := buildEvaluationMetric(event, security, window, runID, performanceConfig, configVersion, quotes, market)
+			metric := buildEvaluationMetric(event, security, window, runID, performanceConfig, configVersion, quotes, market, entryRule.onRecommendDate(event, security))
 			pendingUpserts = append(pendingUpserts, metric)
 			progress.windowMetrics++
 			switch evaluation.Status(metric.Status) {
@@ -675,7 +679,9 @@ func evaluationFilterFromParams(params RecommendationEvaluationRunParams, cfg co
 // buildEvaluationMetric evaluates one window. Every metric carries the
 // configured quote source, which the statistics select by, whichever market's
 // quotes priced it.
-func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_model.SecurityMaster, window int, runID int64, cfg config.RecommendationPerformanceConfig, configVersion int64, quotes []evaluation.Quote, market *evaluationMarket) db_model.RecommendationEventWindowMetric {
+// buildEvaluationMetric prices one window. entryOnRecommendDate says the
+// recommendation could still be bought at its recommend date's open.
+func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_model.SecurityMaster, window int, runID int64, cfg config.RecommendationPerformanceConfig, configVersion int64, quotes []evaluation.Quote, market *evaluationMarket, entryOnRecommendDate bool) db_model.RecommendationEventWindowMetric {
 	now := time.Now().UTC()
 	metric := db_model.RecommendationEventWindowMetric{
 		RecommendationEventID: event.ID,
@@ -728,6 +734,7 @@ func buildEvaluationMetric(event db_model.RecommendationEvent, security *db_mode
 
 	result := evaluation.EvaluateWindow(evaluation.Input{
 		RecommendDate:         event.RecommendDate,
+		EntryOnRecommendDate:  entryOnRecommendDate,
 		Direction:             event.Direction,
 		WindowDays:            window,
 		Quotes:                quotes,

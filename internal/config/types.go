@@ -309,9 +309,12 @@ type EvaluationConfig struct {
 }
 
 type RecommendationPerformanceConfig struct {
-	Enabled               bool    `json:"enabled"`
-	Windows               []int   `json:"windows"`
-	QuoteSource           string  `json:"quote_source"`
+	Enabled     bool   `json:"enabled"`
+	Windows     []int  `json:"windows"`
+	QuoteSource string `json:"quote_source"`
+	// EntryPriceRule is EntryPriceRuleNextTradeOpen or
+	// EntryPriceRuleFirstOpenAfterPublish. Changing it changes every window,
+	// so CalcVersion must change with it for the evaluation to recompute.
 	EntryPriceRule        string  `json:"entry_price_rule"`
 	BasePriceRule         string  `json:"base_price_rule"`
 	WinThresholdRatio     float64 `json:"win_threshold_ratio"`
